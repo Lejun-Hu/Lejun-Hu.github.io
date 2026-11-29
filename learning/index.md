@@ -61,3 +61,10 @@ permalink: /learning/
 | 资料 | 说明 | 标签 |
 |------|------|------|
 | [Everything You Wanted to Know About RDMA（SNIA, 2025）](https://www.snia.org/educational-library/everything-you-wanted-know-about-rdma-were-too-proud-ask-2025) | SNIA 教育库的 RDMA 体系化入门长文：从 RDMA 的基本概念、RoCE / InfiniBand / iWARP 三种传输的差异，到 NVMe over Fabrics 与大规模存储网络，适合作为 RDMA 协议的导读资料。 | RDMA |
+
+## 技术博客
+
+| 资料 | 说明 | 标签 |
+|------|------|------|
+| [知乎回答:英伟达在 GTC2026 上发布了 Groq 3 LPX，大家怎么看待它的前途？](https://www.zhihu.com/question/2017232869022512910/answer/2018309068712851309) | 解析 Groq 3 LPX 的 256 卡机架与 LPU 的全 SRAM、编译器确定性执行架构，重点说明 AFD 将解码阶段 FFN/MoE 专家计算卸载给 LPX、由 Dynamo 与 Rubin GPU 协同的低延迟推理思路。 | 技术博客 |
+| [NVIDIA GTC 2026 LPU 解读（一）](https://zhuanlan.zhihu.com/p/2019872712642798509) | 以 GTC 2026 主题演讲为线索，梳理 LPU/LPX 机架、CPO 与多机架系统（Rubin Ultra NVL576、Feynman NVL1152）等发布内容。 | AI 硬件 |
