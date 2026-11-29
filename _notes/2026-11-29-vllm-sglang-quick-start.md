@@ -1,5 +1,5 @@
 ---
-title: "快速了解 vLLM 和 SGLang"
+title: "20分钟快速了解 vLLM 和 SGLang"
 permalink: /notes/vllm-sglang-quick-start/
 date: 2026-11-29
 category: "大模型推理"
@@ -9,6 +9,8 @@ published: true
 ---
 
 > **资料来源与署名**：本文整理自哔哩哔哩 UP 主 **「认真走个神」**（UID 352656290）的视频《[24分钟看懂vLLM和SGLang](https://www.bilibili.com/video/BV1Yexk6gEpB/)》（BV1Yexk6gEpB，时长 23 分 43 秒，[UP 主空间](https://space.bilibili.com/352656290/)）。全篇的知识脉络、数据结论与配图均来自该视频及其配套讲稿 PPT（图 1、图 2 分别取自讲稿第 11、16 页），章节标题下标注了对应的视频时间点，便于回看原文。文中的归纳、衔接与对比由我补充整理。原视频及讲稿的著作权归原作者所有。
+>
+> **配套讲稿下载**：[《vLLM 与 SGLang 基础概念讲稿》（PPTX，30 页）]({{ '/assets/ppt_slides_note/vllm-sglang-basics-slides.pptx' | relative_url }})，逐页对应视频时间轴，本文图 1、图 2 即取自其中第 11、16 页。
 
 同一个模型、同一张 GPU，只换一个推理框架，吞吐量可以相差十几倍——这是原视频开场提出的问题。差异并不来自模型结构或单个算子的实现，而来自推理框架对两种资源的管理方式：一是容量有限的显存，二是跨请求本可复用的计算结果。vLLM 与 SGLang 正是从这两个不同的约束出发，各自长成了一套系统。
 
