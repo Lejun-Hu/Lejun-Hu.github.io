@@ -76,19 +76,39 @@ NCCL 确实提供 `ncclAlltoAll`，但它是等量规整的。头文件注释写
 
 ### 1.2 DeepEP 的总体思路
 
-DeepEP 的做法可以分成三层：通信动作由 DeepEP 自己编写的 CUDA 内核完成，底层传输依赖 NCCL 的设备侧能力，路径按目标 rank 所在的拓扑域选择。这里说的「自己的内核」指 `deep_ep/include/deep_ep/impls/` 下的 `dispatch.cuh`、`combine.cuh` 等实现，它们在运行期被编译并启动，与 NCCL 提供的集合通信内核是并列关系，不是对 NCCL 内核的封装。
+在进入代码之前，先确定 DeepEP 的定位：它是一个**库**，不是新的通信运行时。它不自己实现网络协议，也不重写集合通信，而是把 MoE 的路由语义（逐 token、不均衡、动态）翻译成通信原语，补上 NCCL 集合操作无法表达的部分。理解这一点，后面所有分层才有依据。
 
-第一层是内核。dispatch 与 combine 不调用 NCCL 的集合 API，而是把「每个 token 去哪个 rank、每个 rank 收多少」的计算放进内核——布局不由 Host 预先算好再传进来，而由 GPU 线程在搬运前现场统计。执行统计的是 **notify warp**：CUDA 以 warp 为调度单位，一个 warp 是 32 个线程，同一个 SM 上一起执行；dispatch 内核把每个 block 的 warp 分成两类角色，`warp_idx < kNumNotifyWarps` 的那几个（数量是 4，`csrc/kernels/elastic/dispatch.hpp:130`）叫 notify warp，只做计数、等待与通知，其余 warp 叫 dispatch warp，只做数据搬运（角色划分见 `deep_ep/include/deep_ep/impls/dispatch.cuh:79`、`:259`）。notify warp 用共享内存原子加逐 token 统计 rank 与 expert 计数，再经前缀和算出各段起始偏移（`dispatch.cuh:92-115`、`:232-257`），布局计算与数据搬运因此在同一内核内完成（2.4 节）。
+从算法角度看，DeepEP 真正自研的部分只回答三个问题：**发给谁、发多少、放在哪**（布局），**用哪条路径搬**（选路），**什么时候算搬完**（到达保证）。这三件事都在 GPU 内核里完成。其余部分是把这套算法接到已有的传输与资源体系上：V2 接 NCCL 的 communicator、对称内存窗口与 GIN，V1 接 CUDA IPC 与 NVSHMEM。也就是说，DeepEP 依赖的并不是「NCCL 这个库」本身，而是「设备侧可编程的网络与内存访问能力」，这项能力由哪个库提供属于版本层面的选择（1.5 节）。
 
-第二层是底层传输。V2 复用已有的 NCCL communicator（`deep_ep/utils/comm.py:42-75`），在它之上创建 `ncclDevComm`（`csrc/kernels/backend/nccl.cu:82-108`）、注册对称内存窗口（`:134-147`），并在设备侧调用 GIN 的 put/get（`deep_ep/include/deep_ep/common/handle.cuh:183-196`）。这些接口接收的是「窗口句柄 + 偏移 + 目标 rank」，不限定发送布局，正好适配逐 token 路由。
+按这个分工，本节把 DeepEP 的代码分成三层。下表给出三层各自的位置与职责，读表时注意「实现位置」一列，它标出了哪些代码属于 DeepEP 自己：
 
-第三层是路径选择。目标 rank 与自己在同一 NVLink 域内时，对称内存窗口会为每个 peer 映射出一个本地可直接使用的地址，NCCL 文档称之为 **LSA 指针**。LSA 即 Load/Store Accessible，表示这段地址可以用普通的 load/store 指令访问，不必经过网卡；这些指针由 `ncclGetLsaDevicePointer` 取得（`csrc/kernels/backend/nccl.cu:141`、`:145-147`），Host 侧缓存在 `nvl_window_ptrs`，设备侧由 `get_sym_ptr` 按 peer 换算（`handle.cuh:64-92`）。
+| 层次 | 实现位置 | 负责什么 |
+|------|---------|---------|
+| 布局与调度 | `deep_ep/include/deep_ep/impls/*.cuh` 的自研内核 | 逐 token 路由、计数、前缀和、slot 分配、搬运、到达保证 |
+| 传输原语 | NCCL 设备侧 API（V2）或 NVSHMEM（V1） | LSA 直写、GIN put/get、signal，以及按拓扑选路 |
+| 资源与生命周期 | Python 接口、C++ runtime、NCCL 的 Host 侧 | communicator、对称内存窗口、devComm、QP 与 signal 配额 |
+
+读表结论：只有第一层是 DeepEP 独有的算法，后两层是把它接到现有生态上的接口与资源管理。这三层不是「核心加兼容」的关系，而是语义层、传输层、资源层的分工，任何一层缺失都无法完成一次 dispatch。下面逐层说明。
+
+第一层是布局与调度，全部在内核里完成。dispatch 与 combine 不调用 NCCL 的集合 API，而是把「每个 token 去哪个 rank、每个 rank 收多少」的计算放进内核——布局不由 Host 预先算好再传进来，而由 GPU 线程在搬运前现场统计。执行统计的是 **notify warp**：CUDA 以 warp 为调度单位，一个 warp 是 32 个线程，同一个 SM 上一起执行；dispatch 内核把每个 block 的 warp 分成两类角色，`warp_idx < kNumNotifyWarps` 的那几个（数量是 4，`csrc/kernels/elastic/dispatch.hpp:130`）叫 notify warp，只做计数、等待与通知，其余 warp 叫 dispatch warp，只做数据搬运（角色划分见 `deep_ep/include/deep_ep/impls/dispatch.cuh:79`、`:259`）。notify warp 用共享内存原子加逐 token 统计 rank 与 expert 计数，再经前缀和算出各段起始偏移（`dispatch.cuh:92-115`、`:232-257`），布局计算与数据搬运因此在同一内核内完成（2.4 节）。
+
+第二层是传输原语。这一层把内核算出的「发给谁、发多少」变成实际的内存写或网络操作，V2 通过 NCCL 的设备侧 API 完成：`ncclGin` 的 put/get 接收「窗口句柄 + 偏移 + 目标 rank」三个参数（`deep_ep/include/deep_ep/common/handle.cuh:183-196`），不限定发送布局，正好适配逐 token 路由。communicator 与窗口的创建发生在第三层，这一层只负责使用它们。
+
+传输原语有两条路径。目标 rank 与自己在同一 NVLink 域内时，对称内存窗口会为每个 peer 映射出一个本地可直接使用的地址，NCCL 文档称之为 **LSA 指针**。LSA 即 Load/Store Accessible，表示这段地址可以用普通的 load/store 指令访问，不必经过网卡；这些指针由 `ncclGetLsaDevicePointer` 取得（`csrc/kernels/backend/nccl.cu:141`、`:145-147`），Host 侧缓存在 `nvl_window_ptrs`，设备侧由 `get_sym_ptr` 按 peer 换算（`handle.cuh:64-92`）。
 
 拿到这个指针后，内核用 **TMA store** 把数据写进对端窗口。TMA 是 Tensor Memory Accelerator，TMA store 指 `cp.async.bulk.global.shared::cta` 这条指令：把 shared memory 里已准备好的整块数据异步写到 global memory，这里的目标就是对端显存，封装在 `ptx::tma_store_1d`（`ptx.cuh:138-148`）。它是异步的，发出后要用 `tma_store_commit` 归成一组、再用 `tma_store_wait` 等待完成（`ptx.cuh:150-152`、`:114-117`）。
 
 目标在另一台机器时改走 `gin.put`，由网卡转发（`dispatch.cuh:389-390`、`handle.cuh:183-196`）。两条路径由 `get_sym_ptr` 的返回值判定，2.4 与 2.5 节展开。
 
-这三层之外还有两个贯穿全局的设计：通信由 GPU 内核线程直接发起，不必经过 Host 代理线程提交，重叠粒度因此能细到 warp 与 token（3.2 节）；对外只保留 `ElasticBuffer` 一个接口，SM 与 QP 数量由公式计算而非人工配置（`get_theoretical_num_sms` 定义在 `elastic.py:729-834`，`get_theoretical_num_qps` 在 `:836` 起，调用见 `:928-929`）。
+**第三层是资源与生命周期。** 这一层位于 Host 侧，只在初始化期执行一次。V2 在这里取得或新建 communicator（`deep_ep/utils/comm.py:42-75`），创建 `ncclDevComm`（`csrc/kernels/backend/nccl.cu:82-108`），注册对称内存窗口并取得 LSA 指针（`:134-147`），GIN 的 QP、signal 与连接也按 `reqs` 在这一步分配（`src/include/nccl_device/core.h:98-104`）。资源就绪后由内核反复复用，每次 `dispatch` 不再触碰控制面（2.2、2.3 节）。V1 的对应物是 CUDA IPC 与 NVSHMEM 的初始化、对称堆和 team（2.8 节）。
+
+**Python 与 C/C++、CUDA 各自负责什么。** DeepEP 的策略参数几乎都来自模型配置——hidden 大小、专家数、top-k、SM 与 QP 数、是否 FP8——用 Python 表达最直接，也能与 PyTorch 的 tensor、流和事件配合。`ElasticBuffer` 承担的就是这层翻译：把路由语义整理成内核参数（`deep_ep/buffers/elastic.py:855-1033`），算出 SM 与 QP（`:928-929`），管理 `EPHandle` 的生命周期与缓存（2.6 节）。性能关键的部分下沉到 C/C++ 与 CUDA：C++ runtime（`csrc/elastic/buffer.hpp`）负责缓冲区校验、Host workspace 清理与内核启动，CUDA 代码负责实际搬运。仓库里保留 `.cu` 有三个原因：V1 的内核与 IBGDA 适配必须在安装期编译（`setup.py:100`、`:112`）；pybind 绑定与后端适配（`csrc/python_api.cpp`、`csrc/kernels/backend/nccl.cu`、`nvshmem.cu`、`cuda_driver.cu`）是编译产物；V2 的内核虽然改为运行期 JIT，仍以 `.cuh` 形式随包分发（`setup.py:201-205`），JIT 只是把编译推迟，并没有取消 CUDA 代码。因此 DeepEP 管理的对象可以归为四类：布局、资源、调度、数据格式。
+
+**Host 与 Device 的分工。** 容易混淆的是执行位置。NCCL 两侧都有代码：Host 侧负责建链、注册内存、创建 devComm 并分配 QP 与 signal（`src/gin/gin_host.cc`，`src/dev_runtime.cc:1060-1067` 的 dump 输出可以看到连接数、signal 数与上下文数）；Device 侧以头文件形式提供内联 API（`nccl_device.h`、`src/include/nccl_device/gin.h`），`ncclGin` 的 put/get/signal 都在其中。DeepEP 的 `handle.cuh:3-4` 直接 include 这两个头文件，所以 GIN 的设备侧函数是被 DeepEP 内核内联调用的库函数，不是独立内核，NCCL 也不会替 DeepEP 启动内核。
+
+内核由 DeepEP 自己启动。V1 在安装期编译好内核，运行时用 `csrc/kernels/legacy/launch.cuh` 的 `SETUP_LAUNCH_CONFIG` 与 `LAUNCH_KERNEL` 启动（例如 `intranode.cu:620-621`）；V2 由 `DispatchRuntime::launch` 经 `LaunchRuntime::launch`（`csrc/jit/launch_runtime.hpp:49-71`）调用 `jit::launch_kernel`，最终走 `cudaLaunchKernelExC` 或 Driver API 的 `cuLaunchKernelEx`（`csrc/jit/handle.hpp:80`、`:161`），cooperative、cluster、PDL 这些启动属性也在这一层设置（2.3 节）。
+
+这三层之外还有两个贯穿全局的设计：通信由 GPU 内核线程直接发起，不必经过 Host 代理线程提交，重叠粒度因此能细到 warp 与 token（3.2 节）；对外只保留 `ElasticBuffer` 一个接口，SM 与 QP 数量由公式计算而非人工配置（`get_theoretical_num_sms` 定义在 `elastic.py:729-834`，`get_theoretical_num_qps` 在 `:836` 起，调用见 `:928-929`）。三种层次的分工与这两个全局设计构成 DeepEP 的实现框架，1.3 节接着看这个框架要处理的三类场景。
 
 ### 1.3 DeepEP 面向的三类场景
 
