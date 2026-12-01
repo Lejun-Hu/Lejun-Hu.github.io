@@ -76,13 +76,17 @@ NCCL 确实提供 `ncclAlltoAll`，但它是等量规整的。头文件注释写
 
 ### 1.2 DeepEP 的总体思路
 
-DeepEP 的做法可以分成三层：通信动作由自己写的内核完成，底层传输依赖 NCCL 的设备侧能力，路径按目标 rank 所在的拓扑域选择。
+DeepEP 的做法可以分成三层：通信动作由 DeepEP 自己编写的 CUDA 内核完成，底层传输依赖 NCCL 的设备侧能力，路径按目标 rank 所在的拓扑域选择。这里说的「自己的内核」指 `deep_ep/include/deep_ep/impls/` 下的 `dispatch.cuh`、`combine.cuh` 等实现，它们在运行期被编译并启动，与 NCCL 提供的集合通信内核是并列关系，不是对 NCCL 内核的封装。
 
-第一层是内核。dispatch 与 combine 不调用 NCCL 的集合 API，而是把「每个 token 去哪个 rank、每个 rank 收多少」的计算放进内核：notify warp 用共享内存原子加统计逐 token 的 rank 与 expert 计数，再经前缀和算出各段起始偏移（`deep_ep/include/deep_ep/impls/dispatch.cuh:92-115`、`:232-257`），布局计算与数据搬运在同一内核内完成（2.4 节）。
+第一层是内核。dispatch 与 combine 不调用 NCCL 的集合 API，而是把「每个 token 去哪个 rank、每个 rank 收多少」的计算放进内核——布局不由 Host 预先算好再传进来，而由 GPU 线程在搬运前现场统计。执行统计的是 **notify warp**：CUDA 以 warp 为调度单位，一个 warp 是 32 个线程，同一个 SM 上一起执行；dispatch 内核把每个 block 的 warp 分成两类角色，`warp_idx < kNumNotifyWarps` 的那几个（数量是 4，`csrc/kernels/elastic/dispatch.hpp:130`）叫 notify warp，只做计数、等待与通知，其余 warp 叫 dispatch warp，只做数据搬运（角色划分见 `deep_ep/include/deep_ep/impls/dispatch.cuh:79`、`:259`）。notify warp 用共享内存原子加逐 token 统计 rank 与 expert 计数，再经前缀和算出各段起始偏移（`dispatch.cuh:92-115`、`:232-257`），布局计算与数据搬运因此在同一内核内完成（2.4 节）。
 
 第二层是底层传输。V2 复用已有的 NCCL communicator（`deep_ep/utils/comm.py:42-75`），在它之上创建 `ncclDevComm`（`csrc/kernels/backend/nccl.cu:82-108`）、注册对称内存窗口（`:134-147`），并在设备侧调用 GIN 的 put/get（`deep_ep/include/deep_ep/common/handle.cuh:183-196`）。这些接口接收的是「窗口句柄 + 偏移 + 目标 rank」，不限定发送布局，正好适配逐 token 路由。
 
-第三层是路径选择。目标 rank 与自己在同一 NVLink 域内时，对称内存给出 LSA 指针，内核直接用 TMA store 写对端窗口；目标在另一台机器时改走 `gin.put`，由网卡转发（`dispatch.cuh:389-390`、`handle.cuh:183-196`）。两条路径由 `get_sym_ptr` 的返回值判定，2.4 与 2.5 节展开。
+第三层是路径选择。目标 rank 与自己在同一 NVLink 域内时，对称内存窗口会为每个 peer 映射出一个本地可直接使用的地址，NCCL 文档称之为 **LSA 指针**。LSA 即 Load/Store Accessible，表示这段地址可以用普通的 load/store 指令访问，不必经过网卡；这些指针由 `ncclGetLsaDevicePointer` 取得（`csrc/kernels/backend/nccl.cu:141`、`:145-147`），Host 侧缓存在 `nvl_window_ptrs`，设备侧由 `get_sym_ptr` 按 peer 换算（`handle.cuh:64-92`）。
+
+拿到这个指针后，内核用 **TMA store** 把数据写进对端窗口。TMA 是 Tensor Memory Accelerator，TMA store 指 `cp.async.bulk.global.shared::cta` 这条指令：把 shared memory 里已准备好的整块数据异步写到 global memory，这里的目标就是对端显存，封装在 `ptx::tma_store_1d`（`ptx.cuh:138-148`）。它是异步的，发出后要用 `tma_store_commit` 归成一组、再用 `tma_store_wait` 等待完成（`ptx.cuh:150-152`、`:114-117`）。
+
+目标在另一台机器时改走 `gin.put`，由网卡转发（`dispatch.cuh:389-390`、`handle.cuh:183-196`）。两条路径由 `get_sym_ptr` 的返回值判定，2.4 与 2.5 节展开。
 
 这三层之外还有两个贯穿全局的设计：通信由 GPU 内核线程直接发起，不必经过 Host 代理线程提交，重叠粒度因此能细到 warp 与 token（3.2 节）；对外只保留 `ElasticBuffer` 一个接口，SM 与 QP 数量由公式计算而非人工配置（`get_theoretical_num_sms` 定义在 `elastic.py:729-834`，`get_theoretical_num_qps` 在 `:836` 起，调用见 `:928-929`）。
 
@@ -403,7 +407,7 @@ static void __instantiate_kernel() {{
 
 第 1 阶段产生「量」，第 2 阶段把「量」变成「位置」，第 3 阶段按「位置」搬运，收尾阶段保证搬运已完成。另外只有 SM 0 的 notify warps 继续执行等待、对齐、前缀和与写 Host workspace，其他 SM 的 notify warps 在 `:79-115` 的规约后即结束，`kNumNotifyWarps = 4` 定义在 `dispatch.hpp:130`。
 
-**第 1 阶段：运行时动态计数**（`dispatch.cuh:79-115`）。notify warps 逐 token 读 `topk_idx`，用共享内存原子加统计「每个 expert 收到几个 token」和「每个 rank 收到几个 token」，后者对同一 token 的多个专家做去重。下面这段代码要重点看 `:98-99` 的 lane 分工、`:101` 的专家计数与 `:105-106` 的去重计数。
+**第 1 阶段：运行时动态计数**（`dispatch.cuh:79-115`）。参与统计的是 1.2 节定义的 notify warps，即 `dispatch.cuh:79` 判断为 `warp_idx < kNumNotifyWarps` 的那四个 warp。它们逐 token 读 `topk_idx`，用共享内存原子加统计「每个 expert 收到几个 token」和「每个 rank 收到几个 token」，后者对同一 token 的多个专家做去重。下面这段代码要重点看 `:98-99` 的 lane 分工、`:101` 的专家计数与 `:105-106` 的去重计数。
 
 ```cpp
 // 中文注释为笔记所加（以「笔记：」开头）；以下为 deep_ep/include/deep_ep/impls/dispatch.cuh:98-106 原文，未省略
