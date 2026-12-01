@@ -124,6 +124,12 @@ NCCL 确实提供 `ncclAlltoAll`，但它是等量规整的。头文件注释写
 
 V2 把三者收进统一的 `ElasticBuffer` 接口，底层仍按拓扑分流：2.4、2.5 节会看到 `is_nvlink_accessible` 决定机内直写还是走 GIN put，这是同一套分流逻辑在新架构里的延续。
 
+这三类场景都属于 EP 的 all-to-all，而 `ElasticBuffer` 还承载另一类实验性原语，其中 Engram 的数据方向与 EP 相反。官方在类 docstring 里把它写作「remote KV cache fetch」（`deep_ep/buffers/elastic.py:199`），`README.md:3` 把它归为 remote memory access（远程内存访问）原语，`README.md:23` 称其为「0 SM Engram (with RDMA)」。它不参与 token 路由，而是按索引把远端的一张表取回本地。
+
+从接口看，它处理的是一张按条目编号的表，形状 `[num_entries, hidden]`，FP8 模式下另有缩放因子表（`engram_write` 的 docstring，`elastic.py:569-581`）。这张表按 rank 分片存放：第 r 个 rank 持有编号落在 `[r*E, (r+1)*E)` 的条目，`E = num_entries / num_ranks`（`deep_ep/include/deep_ep/impls/engram_fetch.cuh:12` 的 `kNumEntriesPerRank`，`:57-58` 用它把全局索引换算成 owner rank 与条目偏移）。表本体放在 CPU 内存段：`engram_write` 把 storage 从显存拷到缓冲区的 CPU 段（`csrc/elastic/buffer.hpp:229-236`），`get_engram_storage_size_hint` 正是用来估算「GPU 接收区 + CPU 存储」各需要多少字节（`elastic.py:409-427`）。这样的布局对应一个具体问题：查找表的总量可能远大于单卡显存，而每次计算只需要其中少数条目，所以把表分散在多机、放进 CPU 内存，计算时按索引取回，既不必把整表复制到每张卡，也不必让 Host 参与搬运。
+
+使用时先调 `engram_write(storage, sf)` 把表写进缓冲区，写入前后各一次 barrier 保证可见性（`elastic.py:572-573`），再调 `engram_fetch(indices, ...)` 取数。`indices` 的形状是 `[num_tokens, num_entries_per_token]`，表示每个 token 要取哪几个条目；`engram_fetch` 立即返回一个 callable，只有调用它时才等待 RDMA get 完成并返回 `(data, sf)`（`elastic.py:584-604`，等待在 `csrc/elastic/buffer.hpp:311-319`）。发起与等待分离，等待期间不占常驻 SM，这就是 README 所说「0 SM」的来源，适合与计算重叠的 decode 阶段。它与 EP 的分工可以这样对照：dispatch 把 token 推给专家，Engram 按索引把表项拉回本地；前者的布局要跨 rank 交换，后者的索引由调用方直接给出。该功能目前是实验性的（`README.md:31`），本笔记不展开其内核实现。
+
 ### 1.4 V1 与 V2：两代实现的区别
 
 读代码前需要先分清两代实现，否则会把两套初始化路径混在一起。当前源码是 v2.1.0（`deep_ep/__init__.py:97`），两代接口并存：`deep_ep/buffers/legacy.py` 的 `Buffer` 是 V1，`deep_ep/buffers/elastic.py` 的 `ElasticBuffer` 是 V2。两代在初始化方式、内存来源与资源管理上差别很大，混读会得到相反的结论。本节只保留影响使用方式与核心机制的差异，逐项实现放在 2.8 与 3.3 节。
