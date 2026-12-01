@@ -148,7 +148,9 @@ __device__ static __forceinline__ void ibgda_ring_db(nvshmemi_ibgda_device_qp_t*
 }
 ```
 
-读码结论：V1 的内核自己维护 QP 的生产者索引并直接写网卡门铃，这层代码与 NVSHMEM 的内部头文件绑定；`non_abi` 这个路径名意味着接口不承诺 ABI 稳定，NVSHMEM 升级时兼容性没有保证。V2 不再碰 WQE：内核只调 `gin.put(...)`（`handle.cuh:183-196`），WQE 分配与门铃写入交给 NCCL 的 GIN 后端（GIN 设计文档 `:1113-1121` 描述的正是「分配 WQE、填 WQE、写 doorbell」三步）。维护责任从 DeepEP 转移到 NCCL。
+读码结论：V1 的内核自己维护 QP 的生产者索引并直接写网卡门铃，这层代码与 NVSHMEM 的内部头文件绑定；`non_abi` 这个路径名意味着接口不承诺 ABI 稳定，NVSHMEM 升级时兼容性没有保证。V2 不再碰 WQE：内核只调 `gin.put(...)`（`handle.cuh:183-196`），WQE 分配与门铃写入由 NCCL 设备侧的 `ncclGin` 对象在同一条 GPU 线程上完成（GIN 设计文档 `:1113-1121` 的三步都发生在 device 函数内部，doorbell 是一次对网卡 BAR 的 PTX 写）。这里转移的是这段代码的维护责任，不是执行位置。
+
+> 辨析：「交给 NCCL」不会把任务转给 Host。执行者是 NCCL 的设备侧对象 `ncclGin`（`handle.cuh:31` 在 `__device__` 构造函数里创建），与 DeepEP 内核运行在同一条 GPU 线程上；Host 只在初始化期参与建链、内存注册与资源分配，那是一次性成本（2.2 节）。真正决定热路径有没有 Host 参与的是 GIN 的后端类型：GDAKI 下分配 WQE、填 WQE、写 doorbell 三步都在 device 函数内完成（GIN 设计文档 `:1113-1121`）；PROXY 下设备侧只把 128 字节描述符写进 pinned queue（`:1126-1144`），再由 Host 的 proxy progress 线程轮询并代为提交（`:1154-1164`），这条路径才引入 Host 往返。NCCL 源码保留了 `needsProxyProgress` 开关表示某类操作需要 proxy 推进（`src/include/gin/gin_host.h:36-37`）。DeepEP 只要求 GIN 能力存在、不指定类型（`csrc/kernels/backend/nccl.cu:86-90`），实际类型由网卡、驱动与插件决定（`src/transport/net_ib/gin.cc:58-62`、`src/plugin/gin.cc:163`）。
 
 **差别二：内存模型。** V1 的远程访问基于 NVSHMEM 的对称堆，地址来自 `nvshmem_align` 或 `nvshmem::alloc`（`csrc/legacy/buffer.hpp:255-285`）；机内访问另用一套 CUDA IPC 映射（`:49`、`:132-136`）。机内与跨机因此是两种内存对象、两套地址换算。V2 只有一段 NCCL 对称内存窗口（`ncclCommWindowRegister`，`csrc/kernels/backend/nccl.cu:140`），同一窗口既提供 LSA 指针供机内 load/store，也作为 GIN 的寻址基准（窗口句柄 + 偏移 + 目标 rank），这就是 1.2 节所说的「共用同一套地址换算」。
 
