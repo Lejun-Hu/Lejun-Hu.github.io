@@ -239,6 +239,8 @@ Python 与 C++ 两层只做参数整理与启动准备，真正的通信动作�
 
 在进入第一步之前，先交代 `ElasticBuffer` 这个对象，因为它与 communicator、devComm 的对应关系容易被误解。`ElasticBuffer` 不是单纯的缓冲区，而是 Python 侧对「一份通信资源 + 一套 MoE 通信接口」的封装：构造时取 communicator（`elastic.py:301`）、按配置算出缓冲区大小、分配对称内存（纯 GPU，或 GPU 与 CPU 混合的弹性内存，后者是名字中 elastic 的由来，见 2.7 节）、注册窗口、创建 devComm（`csrc/elastic/buffer.hpp:107-114` → `nccl.cu:108`），之后通过 `dispatch` / `combine` 使用（`elastic.py:855`、`:1046`）。一个 `ElasticBuffer` 持有一个 `ncclDevComm_t`；同一个 communicator 上可以建多个 buffer（例如不同 hidden 或 topk 的配置），它们共享 communicator，但各自拥有 devComm、窗口与对称内存，QP 与 signal 配额也各算一份。释放时 `finalize` 先注销窗口再销毁 devComm（`nccl.cu:155-163`）。README 的示例通常全局只建一个并按需复用（`README.md:140-146`），这也是 `README.md:29` 提示 V2 缓冲区占用比 V1 更大的原因之一：一份 buffer 对应一整套设备侧资源。
 
+实际使用中，一个 EP 通信组通常只建一个 `ElasticBuffer`：README 的示例全局维护一个 `_buffer`，按 group 与所需大小复用（`README.md:140-146`）。出现多个 buffer 的情况有两类。第一类是通信域本身被切开，例如模型同时有多个 EP 组，或 PP、CP 使用不同的 process group，这时每个 group 各有一个 communicator 与一个 buffer，彼此在通信域上独立。第二类是同一个 group 下需要不同的缓冲区配置，例如不同 hidden 或 topk 的层共用一组 rank，或额外申请一块 Engram 用的内存，这时多个 buffer 共享同一个 communicator（`get_nccl_comm_handle` 命中缓存，`deep_ep/utils/comm.py:55-58`），但各自创建 devComm、窗口与对称内存。第二类并不等于「互不相干」：`ncclDevCommCreate` 内部是集合操作（`src/dev_runtime.cc:1520-1546` 的 group start / join / end），要求 communicator 内所有 rank 以相同顺序创建相同数量的 devComm；每个 buffer 又各占一份 QP 与 signal 配额，这也是多 buffer 会成倍增加资源占用的原因。
+
 V2 的获取逻辑集中在 `get_nccl_comm_handle`（`deep_ep/utils/comm.py:42-75`），有三条分支。下面这段代码要重点看 `:57`、`:62` 与 `:68-74` 三个判断点：`comm.py` 的参数 `group` 是 PyTorch 的 `ProcessGroup`（`torch.distributed` 中一组 rank 的通信组），`backend._comm_ptr()` 是较新 PyTorch 暴露的 NCCL communicator 裸指针 getter。
 
 ```python
