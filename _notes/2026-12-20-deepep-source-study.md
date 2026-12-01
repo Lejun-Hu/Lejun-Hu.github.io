@@ -241,6 +241,28 @@ Python 与 C++ 两层只做参数整理与启动准备，真正的通信动作�
 
 实际使用中，一个 EP 通信组通常只建一个 `ElasticBuffer`：README 的示例全局维护一个 `_buffer`，按 group 与所需大小复用（`README.md:140-146`）。出现多个 buffer 的情况有两类。第一类是通信域本身被切开，例如模型同时有多个 EP 组，或 PP、CP 使用不同的 process group，这时每个 group 各有一个 communicator 与一个 buffer，彼此在通信域上独立。第二类是同一个 group 下需要不同的缓冲区配置，例如不同 hidden 或 topk 的层共用一组 rank，或额外申请一块 Engram 用的内存，这时多个 buffer 共享同一个 communicator（`get_nccl_comm_handle` 命中缓存，`deep_ep/utils/comm.py:55-58`），但各自创建 devComm、窗口与对称内存。第二类并不等于「互不相干」：`ncclDevCommCreate` 内部是集合操作（`src/dev_runtime.cc:1520-1546` 的 group start / join / end），要求 communicator 内所有 rank 以相同顺序创建相同数量的 devComm；每个 buffer 又各占一份 QP 与 signal 配额，这也是多 buffer 会成倍增加资源占用的原因。
 
+把这些对象按归属列出来，层级会更清楚。PyTorch 的 `ProcessGroup` 在最上层；每个 group 对应一个 NCCL communicator，由 `get_nccl_comm_handle` 取得或创建（`deep_ep/utils/comm.py:42-75`），同一 group 的多个 buffer 共享它；communicator 之下是 `ElasticBuffer`，每个 buffer 有自己的 C++ runtime 与 `NCCLSymmetricMemoryContext`（`csrc/elastic/buffer.hpp:107-114`）；devComm、窗口与对称内存都挂在这个 context 上，属于 buffer 级资源而不是 communicator 级资源。两个通信组之间没有任何共享。下图以两个 group 为例，同组内画了一个可选的第二个 buffer：
+
+```
+Group A（PyTorch ProcessGroup）
+└── communicator A  ncclComm_t              ← 每个 group 一个，同组多个 buffer 共享
+    ├── ElasticBuffer A1
+    │   └── _C.ElasticBuffer（C++ runtime）
+    │       └── NCCLSymmetricMemoryContext
+    │           ├── ncclDevComm_t  dev_comm  ← ncclDevCommCreate（nccl.cu:108）
+    │           ├── ncclWindow_t   window    ← ncclCommWindowRegister（nccl.cu:140）
+    │           └── SymmetricMemory          ← GPU 或 GPU + CPU
+    └── ElasticBuffer A2（可选，同组不同配置）
+        └── …（复用 communicator A，另建一份 devComm / window / 内存）
+
+Group B（PyTorch ProcessGroup）
+└── communicator B  ncclComm_t
+    └── ElasticBuffer B1
+        └── …（与 Group A 完全独立）
+```
+
+读图结论：判断一份资源属于谁，看它挂在哪一层——communicator 跟 group 走，devComm、窗口与对称内存跟 buffer 走。因此同一 group 再加一个 buffer，会多出一份 devComm 与窗口以及相应的 QP、signal 配额，但不会新建 communicator；换一个 group，则连 communicator 也是新的。生命周期同样按层划分：communicator 由 `NCCLCommHandle` 管理，复用时 `managed=False` 表示不负责销毁（`comm.py:11-37`）；buffer 的资源由 `NCCLSymmetricMemoryContext::finalize` 释放，先注销窗口、再销毁 devComm、最后释放对称内存（`nccl.cu:155-163`）；`explicitly_destroy` 决定是否在 Python 侧显式调用 `destroy()`（`elastic.py:344-345`）。
+
 V2 的获取逻辑集中在 `get_nccl_comm_handle`（`deep_ep/utils/comm.py:42-75`），有三条分支。下面这段代码要重点看 `:57`、`:62` 与 `:68-74` 三个判断点：`comm.py` 的参数 `group` 是 PyTorch 的 `ProcessGroup`（`torch.distributed` 中一组 rank 的通信组），`backend._comm_ptr()` 是较新 PyTorch 暴露的 NCCL communicator 裸指针 getter。
 
 ```python
