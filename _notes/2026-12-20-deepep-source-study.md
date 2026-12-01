@@ -184,6 +184,8 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 两者的区别可以归为四点。配置方式上，V1 是进程环境变量、V2 是结构体参数。作用域上，V1 是 PE 级全局配置、V2 是 per-devComm 配额，每个 `ElasticBuffer` 各有一份。可观测性上，V1 侧没有回读接口，只能依赖 NVSHMEM 自身输出与 C++ 侧打印；V2 的 `dev_comm` 携带实际资源信息（`src/dev_runtime.cc:1060-1067` 的 dump 可见连接数、signal 数与上下文数）。生命周期上，V1 随 NVSHMEM 的全局 init/finalize，V2 随 devComm 的创建与销毁。此外 V2 还能在内核里按 GPU、CTA、THREAD 三种粒度共享 QP（`src/include/nccl_device/gin/gin_device_common.h:56-60`，`comm.cuh:56-86`），这是 V1 的环境变量配置没有提供的控制维度。
 
+还有一处更隐蔽的差别：资源以什么形式交给 DeepEP。V1 的 QP 数组留在 NVSHMEM 的设备侧全局状态里，DeepEP 没有拿到句柄，而是按 PE 编号与 QP 编号直接算数组下标（`ibgda_get_rc`，`csrc/kernels/legacy/ibgda_device.cuh:77-86` 从 `nvshmemi_ibgda_device_state_d` 的 `globalmem.rcs` 取值），连每 PE 的 RC 数也是从这个内部结构读出的。V2 则把资源封装进 `ncclDevComm_t`，作为 kernel 参数按值传入（`dispatch.cuh:42`），设备侧构造 `ncclGin` 时用 `connectionId`、`contextId` 索引到具体 QP 与 signal 表（`src/include/nccl_device/gin.h:125-129` 的 `ncclGin_C` 字段），DeepEP 不需要知道 QP 数组的内存布局。因此更准确的说法是：V1 是「隐式全局状态 + 内部结构索引」，V2 是「显式上下文 + 公开 API 解析」，而不是简单的「自己申请」与「别人申请」。
+
 把四层差别合起来看，换后端得到的收益有六项，都能在源码或文档里对上：
 
 1. 复用已有 communicator，不必为同一组 rank 再建一套连接与 QP（`README.md:16`、`deep_ep/utils/comm.py:60-64`）。
