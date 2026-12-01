@@ -182,7 +182,7 @@ V1 的申请发生在 NVSHMEM 初始化之前，靠环境变量完成。Python �
 
 V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函数先填 `ncclDevCommRequirements_t reqs`（`csrc/kernels/backend/nccl.cu:85-98`）：`ginContextCount` 取自 `num_allocated_qps`，`ginQueueDepth` 取 `kGinQPDepth`，`ginSignalCount` 取 `num_ranks + 2 * 2`，`ginConnectionType` 按模式选 RAIL 或 FULL，另有 `ginExclusiveContexts` 与 `ginTrafficClass`。随后 `ncclDevCommCreate(comm, &reqs, ...)`（`:108`）由 NCCL 据此分配 QP、signal/counter 表与连接，并把结果写进 `dev_comm`。这条路径是声明式、可查询、随 devComm 生命周期管理：内核可以直接读 `dev_comm` 中的 context 数与 signal 表（`comm.cuh:169-173` 用 `getSignalShadowPtr` 与 `signals_table.buffer` 做 barrier），释放由 `ncclDevCommDestroy` 完成（`nccl.cu:161`）。`num_allocated_qps` 本身由 Python 侧按模式算出 17 / 65 / 129（`elastic.py:328-335`），再经 `csrc/elastic/buffer.hpp:87,114` 传入。
 
-两者的区别可以归为四点。配置方式上，V1 是进程环境变量、V2 是结构体参数。作用域上，V1 是 PE 级全局配置、V2 是 per-devComm 配额，每个 `ElasticBuffer` 各有一份。可观测性上，V1 侧没有回读接口，只能依赖 NVSHMEM 自身输出与 C++ 侧打印；V2 的 `dev_comm` 携带实际资源信息（`src/dev_runtime.cc:1060-1067` 的 dump 可见连接数、signal 数与上下文数）。生命周期上，V1 随 NVSHMEM 的全局 init/finalize，V2 随 devComm 的创建与销毁。此外 V2 还能在内核里按 GPU、CTA、THREAD 三种粒度共享 QP（`src/include/nccl_device/gin/gin_device_common.h:56-60`，`comm.cuh:56-86`），这是 V1 的环境变量配置没有提供的控制维度。
+两者的区别可以归为四点。配置方式上，V1 是进程环境变量、V2 是结构体参数。作用域上，V1 是 PE 级全局配置、V2 是 per-devComm 配额，每个 `ElasticBuffer` 持有一个 devComm、各占一份配额（两者的关系在 2.1 节说明）。可观测性上，V1 侧没有回读接口，只能依赖 NVSHMEM 自身输出与 C++ 侧打印；V2 的 `dev_comm` 携带实际资源信息（`src/dev_runtime.cc:1060-1067` 的 dump 可见连接数、signal 数与上下文数）。生命周期上，V1 随 NVSHMEM 的全局 init/finalize，V2 随 devComm 的创建与销毁。此外 V2 还能在内核里按 GPU、CTA、THREAD 三种粒度共享 QP（`src/include/nccl_device/gin/gin_device_common.h:56-60`，`comm.cuh:56-86`），这是 V1 的环境变量配置没有提供的控制维度。
 
 还有一处更隐蔽的差别：资源以什么形式交给 DeepEP。V1 的 QP 数组留在 NVSHMEM 的设备侧全局状态里，DeepEP 没有拿到句柄，而是按 PE 编号与 QP 编号直接算数组下标（`ibgda_get_rc`，`csrc/kernels/legacy/ibgda_device.cuh:77-86` 从 `nvshmemi_ibgda_device_state_d` 的 `globalmem.rcs` 取值），连每 PE 的 RC 数也是从这个内部结构读出的。V2 则把资源封装进 `ncclDevComm_t`，作为 kernel 参数按值传入（`dispatch.cuh:42`），设备侧构造 `ncclGin` 时用 `connectionId`、`contextId` 索引到具体 QP 与 signal 表（`src/include/nccl_device/gin.h:125-129` 的 `ncclGin_C` 字段），DeepEP 不需要知道 QP 数组的内存布局。因此更准确的说法是：V1 是「隐式全局状态 + 内部结构索引」，V2 是「显式上下文 + 公开 API 解析」，而不是简单的「自己申请」与「别人申请」。
 
@@ -236,6 +236,8 @@ Python 与 C++ 两层只做参数整理与启动准备，真正的通信动作�
 ### 2.1 初始化期：取得 NCCL communicator
 
 上一节总览的第 1 步是取得 communicator，本节回答「DeepEP 手里为什么要有 `ncclComm_t`、它从哪里来」。这个问题从 1.4 节「V1 完全没有 `ncclComm_t`、V2 却重度依赖」的对比引出，1.4 节还说明了复用为什么是默认路径，本节给出三条分支的判断细节：`ncclComm_t` 是 NCCL communicator 的句柄类型，也是后续 `ncclDevCommCreate`、`ncclCommWindowRegister` 等底层 API 的必需参数，而不是用来发起 `ncclAllReduce` 之类集合操作的。读完应能回答：三条获取分支的触发条件、复用与自建在生命周期上的差别、以及哪些情况会强制自建。
+
+在进入第一步之前，先交代 `ElasticBuffer` 这个对象，因为它与 communicator、devComm 的对应关系容易被误解。`ElasticBuffer` 不是单纯的缓冲区，而是 Python 侧对「一份通信资源 + 一套 MoE 通信接口」的封装：构造时取 communicator（`elastic.py:301`）、按配置算出缓冲区大小、分配对称内存（纯 GPU，或 GPU 与 CPU 混合的弹性内存，后者是名字中 elastic 的由来，见 2.7 节）、注册窗口、创建 devComm（`csrc/elastic/buffer.hpp:107-114` → `nccl.cu:108`），之后通过 `dispatch` / `combine` 使用（`elastic.py:855`、`:1046`）。一个 `ElasticBuffer` 持有一个 `ncclDevComm_t`；同一个 communicator 上可以建多个 buffer（例如不同 hidden 或 topk 的配置），它们共享 communicator，但各自拥有 devComm、窗口与对称内存，QP 与 signal 配额也各算一份。释放时 `finalize` 先注销窗口再销毁 devComm（`nccl.cu:155-163`）。README 的示例通常全局只建一个并按需复用（`README.md:140-146`），这也是 `README.md:29` 提示 V2 缓冲区占用比 V1 更大的原因之一：一份 buffer 对应一整套设备侧资源。
 
 V2 的获取逻辑集中在 `get_nccl_comm_handle`（`deep_ep/utils/comm.py:42-75`），有三条分支。下面这段代码要重点看 `:57`、`:62` 与 `:68-74` 三个判断点：`comm.py` 的参数 `group` 是 PyTorch 的 `ProcessGroup`（`torch.distributed` 中一组 rank 的通信组），`backend._comm_ptr()` 是较新 PyTorch 暴露的 NCCL communicator 裸指针 getter。
 
