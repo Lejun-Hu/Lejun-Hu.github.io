@@ -124,7 +124,50 @@ V2 把三者收进统一的 `ElasticBuffer` 接口，底层仍按拓扑分流：
 
 内核交付方式也变了：V1 在安装期编译（`setup.py:100`），V2 改为运行期 JIT，按模板参数生成特化内核；首次使用某个形状要付一次编译开销，之后命中磁盘缓存（`README.md:347`）。
 
-V2 对 NCCL 的依赖从「无」变成「贯穿初始化与内核」，因此本文以 V2 为主路径；V1 的初始化与后端细节在 2.8 节说明。至此第一章说明了通信形态与两代差异，第二章接着回答一次调用具体怎么跑起来。
+V2 对 NCCL 的依赖从「无」变成「贯穿初始化与内核」，因此本文以 V2 为主路径；V1 的初始化与后端细节在 2.8 节说明。两代之间还有一处需要单独澄清：V1 的 IBGDA 同样是由 GPU 发起网络，换成 GIN 并不是因为发起方式有问题，下一节说明真正的差别在哪几层。
+
+### 1.5 从 IBGDA 到 GIN：同样由 GPU 发起，差别在哪几层
+
+上一节把后端切换概括为「更轻量」，但没有回答一个自然的疑问：V1 的 IBGDA 已经让 GPU 直接触发网卡，这个方向本身没有问题，为什么要换掉它？本节回答三件事：两种方案在发起方式上是否相同、真正的差别分布在哪几层、换掉之后得到了什么又失去了什么。读完应能判断：再遇到「GPU 发起网络」这类说法时，需要继续追问的是资源由谁管理，而不是由谁发起。
+
+先确认相同点。IBGDA 是 InfiniBand GPU Direct Async 的缩写，让 GPU 线程直接向网卡提交请求，V1 通过环境变量启用它（`NVSHMEM_IB_ENABLE_IBGDA=1`，`deep_ep/buffers/legacy.py:109`）。V2 的 GIN 同样由内核线程发起，`NCCLGin` 构造时创建的 `ncclGin` 对象就是设备侧句柄（`deep_ep/include/deep_ep/common/handle.cuh:31`）。两者都不经过 Host 代理线程，所以「GIN 也是 GPU 发起通信」这个判断成立；性能上 V1 也没有明显短板，`docs/legacy.md:21-26` 的 internode 测试在 EP16 到 EP64 上达到 43–58 GB/s。差别不在发起方式，而在下面四层。
+
+**差别一：设备侧实现由谁维护。** V1 为了让内核直接发 RDMA，实际把 NVSHMEM 的设备侧 IBGDA 代码复制进了仓库：`csrc/kernels/legacy/ibgda_device.cuh:5-7` 的注释写明它改自 `nvshmem/src/include/non_abi/device/pt-to-pt/ibgda_device.cuh`，`:12-13` 还 include 了 `non_abi/` 下的内部头文件。这份代码要自己填 WQE、写门铃、加发送锁、按批提交请求（`ibgda_write_rdma_write_inl_wqe`、`ibgda_ring_db`、`ibgda_post_send`、`ibgda_submit_requests`，见 `:120-168`、`:170-203`）。下面这段是门铃写入，重点看它把索引直接写到网卡寄存器地址：
+
+```cpp
+// 中文注释为笔记所加（以「笔记：」开头）；以下为 csrc/kernels/legacy/ibgda_device.cuh:120-126 原文，未省略
+__device__ static __forceinline__ void ibgda_ring_db(nvshmemi_ibgda_device_qp_t* qp, uint16_t prod_idx) {
+    // 笔记：tx_wq.bf 是网卡的门铃（BlueFlame）寄存器地址，GPU 往这里写索引即可触发发送
+    auto bf_ptr = reinterpret_cast<uint64_t*>(qp->tx_wq.bf);
+    // 笔记：把生产者索引与 QPN 打包成 8 字节控制段
+    ibgda_ctrl_seg_t ctrl_seg = {.opmod_idx_opcode = HtoBE32(prod_idx << 8), .qpn_ds = HtoBE32(qp->qpn << 8)};
+
+    EP_STATIC_ASSERT(sizeof(decltype(&ctrl_seg)) == sizeof(uint64_t), "");
+    // 笔记：以 release 语义写到 BAR，通知网卡取走已填好的 WQE
+    st_na_release(bf_ptr, *(reinterpret_cast<uint64_t*>(&ctrl_seg)));
+}
+```
+
+读码结论：V1 的内核自己维护 QP 的生产者索引并直接写网卡门铃，这层代码与 NVSHMEM 的内部头文件绑定；`non_abi` 这个路径名意味着接口不承诺 ABI 稳定，NVSHMEM 升级时兼容性没有保证。V2 不再碰 WQE：内核只调 `gin.put(...)`（`handle.cuh:183-196`），WQE 分配与门铃写入交给 NCCL 的 GIN 后端（GIN 设计文档 `:1113-1121` 描述的正是「分配 WQE、填 WQE、写 doorbell」三步）。维护责任从 DeepEP 转移到 NCCL。
+
+**差别二：内存模型。** V1 的远程访问基于 NVSHMEM 的对称堆，地址来自 `nvshmem_align` 或 `nvshmem::alloc`（`csrc/legacy/buffer.hpp:255-285`）；机内访问另用一套 CUDA IPC 映射（`:49`、`:132-136`）。机内与跨机因此是两种内存对象、两套地址换算。V2 只有一段 NCCL 对称内存窗口（`ncclCommWindowRegister`，`csrc/kernels/backend/nccl.cu:140`），同一窗口既提供 LSA 指针供机内 load/store，也作为 GIN 的寻址基准（窗口句柄 + 偏移 + 目标 rank），这就是 1.2 节所说的「共用同一套地址换算」。
+
+**差别三：通信域与连接。** V1 的通信域是 NVSHMEM 的 PE 集合与 `team_split_stride` 切出的子 team（`csrc/kernels/backend/nvshmem.cu:49-76`），划分逻辑由 DeepEP 自己维护。V2 直接用 NCCL communicator 与三个预定义 Team（World、Lsa、Rail，`src/include/nccl_device/core.h:45-57`），连接范围还可以在 `FULL` 与 `RAIL` 之间选：前者与所有 rank 建链，后者只与同 rail 的 GPU 建链（`nccl.cu:98`、`src/gin/gin_host.cc:141-155`）。Rail 模式在大规模下显著减少连接与 QP 数量；V1 的等价能力是用 NVSHMEM 的 team 切分手写模拟的，V2 把它变成 communicator 的一项属性。
+
+**差别四：资源申请方式。** V1 通过环境变量配置 NVSHMEM 的 QP（`NVSHMEM_IBGDA_NUM_RC_PER_PE`、`NVSHMEM_QP_DEPTH`，`legacy.py:110`、`:113-114`），属于先设环境变量、再由库内部处理。V2 把需求写进结构体交给 `ncclDevCommCreate`：上下文数、队列深度、signal 数、流量类别、连接类型（`nccl.cu:92-98`，字段含义见 `core.h:98-104`），由 NCCL 分配并保证可用范围。另外 `ncclGin` 支持三种资源共享粒度（GPU、CTA、THREAD，`src/include/nccl_device/gin/gin_device_common.h:56-60`），DeepEP 据此实现「多个 SM 共享 QP 池」与「单 SM 独占 QP」两种模式（`comm.cuh:56-86`）；V1 的 NVSHMEM 配置没有对应的细粒度控制。
+
+把四层差别合起来看，换后端得到的收益有六项，都能在源码或文档里对上：
+
+1. 复用已有 communicator，不必为同一组 rank 再建一套连接与 QP（`README.md:16`、`deep_ep/utils/comm.py:60-64`）。
+2. 机内与跨机统一到一段对称内存窗口，LSA 与 GIN 共用寻址基准（`nccl.cu:137-147`）。
+3. Team 语义可直接用于选路，`is_nvlink_accessible` 按 Team 判断可达性（`handle.cuh:37-54`）。
+4. 连接范围可配（RAIL / FULL），大规模下减少连接数（`nccl.cu:98`、`gin_host.cc:141-155`）。
+5. 资源声明式申请与三种共享粒度，QP 可以与 SM 解耦（`nccl.cu:92-98`、`comm.cuh:56-86`）。
+6. 部署与规模：不再需要独立安装 NVSHMEM 或配置驱动、GDRCopy（`docs/nvshmem.md:32-61`），只需 NCCL 2.30.4 及以上（`README.md:70`）；README 给出的规模上限提升到 EP2048（`README.md:19`）与这次后端切换属于同一批改动。
+
+代价与边界有三条。零 SM 占用的 RDMA 低延迟 EP 不再支持（`README.md:30`），原因不在 GIN，而在 V2 的低延迟路径改成了内核内发起。必须与 PyTorch 使用同一个 libnccl，`check_nccl_so` 会对运行时库做二进制比对（`deep_ep/__init__.py:46-68`）。旧接口仍在，legacy 方法继续依赖 NVSHMEM（`README.md:82-84`），所以仓库安装时仍会链接它。
+
+因此，后端切换改变的是资源与抽象的归属：对称内存、通信域、连接与 QP 从 NVSHMEM 转到 NCCL 的 communicator 与窗口，I/O 的发起者仍然是 GPU 内核线程。这条判断可以直接用于读后面的代码——2.1 节看 communicator 从哪里来，2.2 节看窗口怎么建，2.5 节看设备侧封装怎么调用。至此第一章说明了通信形态、总体思路、三类场景与两代差异，第二章接着回答一次调用具体怎么跑起来。
 
 ---
 
