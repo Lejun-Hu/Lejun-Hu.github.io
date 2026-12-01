@@ -138,7 +138,7 @@ V2 把三者收进统一的 `ElasticBuffer` 接口，底层仍按拓扑分流：
 | 内核交付 | 安装期编译 | 运行期 JIT（`README.md:13`） |
 | 资源单位 | 一个 channel 独占两个 block，SM 数静态给定 | warp 级共享 SM，通道数与 SM 数解耦 |
 
-核心机制上，V1 把通信建立在自己的两套资源上：机内用 CUDA IPC 映射对端显存，跨节点用 NVSHMEM 的 unique ID、team 切分与对称堆（`csrc/kernels/backend/nvshmem.cu:49-76`、`csrc/legacy/buffer.hpp:255-285`）。V2 把两者都换成 NCCL 的对称内存窗口：同一段窗口既供机内的 LSA 直写，也供跨机的 GIN put/get 使用（`nccl.cu:134-147`）。相比 V1，V2 少了一套 NVSHMEM 初始化状态、一套独立的内存体系，以及一套 QP 与连接管理，后者交给 communicator 的 transport 层（`src/gin/gin_host.cc:141-155`）。legacy 接口仍然依赖 NVSHMEM（`README.md:83-84`，安装时仍会链接），V2 只是不再在通信路径上初始化它。
+核心机制上，V1 把通信建立在自己的两套资源上：机内用 CUDA IPC 映射对端显存，跨节点用 NVSHMEM 的 unique ID 与对称堆，低延迟模式下还会按节点内位置切出子 team（`csrc/kernels/backend/nvshmem.cu:49-76`、`csrc/legacy/buffer.hpp:255-285`）。V2 把两者都换成 NCCL 的对称内存窗口：同一段窗口既供机内的 LSA 直写，也供跨机的 GIN put/get 使用（`nccl.cu:134-147`）。相比 V1，V2 少了一套 NVSHMEM 初始化状态、一套独立的内存体系，以及一套 QP 与连接管理，后者交给 communicator 的 transport 层（`src/gin/gin_host.cc:141-155`）。legacy 接口仍然依赖 NVSHMEM（`README.md:83-84`，安装时仍会链接），V2 只是不再在通信路径上初始化它。
 
 使用上的差别集中在三处。第一，V2 默认复用 PyTorch 的 communicator，只在旧版 PyTorch 不暴露 `_comm_ptr` 或启用 CPU 弹性内存段时自建；V1 全程不持有 `ncclComm_t`（`legacy.py:33-136` 交换的是设备 ID、CUDA IPC handles 与 NVSHMEM unique ID）。第二，V2 的 SM 与 QP 默认由公式算出，V1 需要用 `set_num_sms` 与 `get_*_config` 手工配置（`legacy.py:154-163`、`:233-257`）。第三，V2 不再提供零 SM 占用的 RDMA 低延迟路径（`README.md:30`），依赖该能力的推理场景仍需参考 V1 的实现（3.3 节）。
 
@@ -168,15 +168,21 @@ __device__ static __forceinline__ void ibgda_ring_db(nvshmemi_ibgda_device_qp_t*
 }
 ```
 
-读码结论：V1 的内核自己维护 QP 的生产者索引并直接写网卡门铃，这层代码与 NVSHMEM 的内部头文件绑定；`non_abi` 这个路径名意味着接口不承诺 ABI 稳定，NVSHMEM 升级时兼容性没有保证。V2 不再碰 WQE：内核只调 `gin.put(...)`（`handle.cuh:183-196`），WQE 分配与门铃写入由 NCCL 设备侧的 `ncclGin` 对象在同一条 GPU 线程上完成（GIN 设计文档 `:1113-1121` 的三步都发生在 device 函数内部，doorbell 是一次对网卡 BAR 的 PTX 写）。这里转移的是这段代码的维护责任，不是执行位置。
+读码结论：V1 的内核自己维护 QP 的生产者索引并直接写网卡门铃，这层代码与 NVSHMEM 的内部头文件绑定；`non_abi` 这个路径名意味着接口不承诺 ABI 稳定，NVSHMEM 升级时兼容性没有保证。V2 不再碰 WQE：内核只调 `gin.put(...)`（`handle.cuh:183-196`），WQE 分配与门铃写入由 NCCL 设备侧的 `ncclGin` 对象在同一条 GPU 线程上完成（GIN 设计文档 `:1113-1121` 的三步都发生在 device 函数内部，doorbell 是一次对网卡 BAR 的 PTX 写）。这里转移的是这段代码的维护责任，不是执行位置。`st_na_release` 最终是一条带 release 语义的 PTX store（`st.release.sys.global.*`），目标是网卡通过 PCIe BAR 暴露的门铃寄存器；门铃必须单条、定序、直达 BAR，所以不能用普通 C++ 赋值代替。
 
 > 辨析：「交给 NCCL」不会把任务转给 Host。执行者是 NCCL 的设备侧对象 `ncclGin`（`handle.cuh:31` 在 `__device__` 构造函数里创建），与 DeepEP 内核运行在同一条 GPU 线程上；Host 只在初始化期参与建链、内存注册与资源分配，那是一次性成本（2.2 节）。真正决定热路径有没有 Host 参与的是 GIN 的后端类型：GDAKI 下分配 WQE、填 WQE、写 doorbell 三步都在 device 函数内完成（GIN 设计文档 `:1113-1121`）；PROXY 下设备侧只把 128 字节描述符写进 pinned queue（`:1126-1144`），再由 Host 的 proxy progress 线程轮询并代为提交（`:1154-1164`），这条路径才引入 Host 往返。NCCL 源码保留了 `needsProxyProgress` 开关表示某类操作需要 proxy 推进（`src/include/gin/gin_host.h:36-37`）。DeepEP 只要求 GIN 能力存在、不指定类型（`csrc/kernels/backend/nccl.cu:86-90`），实际类型由网卡、驱动与插件决定（`src/transport/net_ib/gin.cc:58-62`、`src/plugin/gin.cc:163`）。
 
 **差别二：内存模型。** V1 的远程访问基于 NVSHMEM 的对称堆，地址来自 `nvshmem_align` 或 `nvshmem::alloc`（`csrc/legacy/buffer.hpp:255-285`）；机内访问另用一套 CUDA IPC 映射（`:49`、`:132-136`）。机内与跨机因此是两种内存对象、两套地址换算。V2 只有一段 NCCL 对称内存窗口（`ncclCommWindowRegister`，`csrc/kernels/backend/nccl.cu:140`），同一窗口既提供 LSA 指针供机内 load/store，也作为 GIN 的寻址基准（窗口句柄 + 偏移 + 目标 rank），这就是 1.2 节所说的「共用同一套地址换算」。
 
-**差别三：通信域与连接。** V1 的通信域是 NVSHMEM 的 PE 集合与 `team_split_stride` 切出的子 team（`csrc/kernels/backend/nvshmem.cu:49-76`）。PE 指 Processing Element，在 DeepEP 的用法里与 rank 一一对应（`nvshmem_my_pe()` 返回本 PE 编号，`:75`），所以「PE 集合」可以直接理解为「参与通信的 rank 集合」；`team_split_stride` 则从 world 中按节点内位置切出同号 GPU 组成的子集（`:60-71`）。这套划分逻辑由 DeepEP 自己维护。V2 直接用 NCCL communicator 与三个预定义 Team（World、Lsa、Rail，`src/include/nccl_device/core.h:45-57`），连接范围还可以在 `FULL` 与 `RAIL` 之间选：前者与所有 rank 建链，后者只与同 rail 的 GPU 建链（`nccl.cu:98`、`src/gin/gin_host.cc:141-155`）。Rail 模式在大规模下显著减少连接与 QP 数量；V1 的等价能力是用 NVSHMEM 的 team 切分手写模拟的，V2 把它变成 communicator 的一项属性。
+**差别三：通信域与连接。** V1 的通信域由 NVSHMEM 初始化时建立的 PE 集合定义，与 NCCL 无关。PE 指 Processing Element，在 DeepEP 的用法里与 rank 一一对应（`nvshmem_my_pe()` 返回本 PE 编号，`csrc/kernels/backend/nvshmem.cu:75`），所以 PE 集合就是参与 NVSHMEM 通信的 rank 集合。集合范围随模式变化：普通模式下 world 只含每个节点的一个代表 rank（`csrc/legacy/buffer.hpp:262-265` 传入 `rdma_rank` 与 `num_rdma_ranks`，不切子 team），低延迟模式下扩到全部 rank，并按 `LEGACY_NUM_MAX_NVL_PEERS`（8，`csrc/kernels/legacy/compiled.cuh:5`）切出子 team，成员是各节点内编号相同的 GPU（起始 `rank % 8`、步长 8，`nvshmem.cu:63-69`）。这套划分由 DeepEP 自己维护。V2 直接用 NCCL communicator 与三个预定义 Team（World、Lsa、Rail，`src/include/nccl_device/core.h:45-57`），连接范围还可以在 `FULL` 与 `RAIL` 之间选：前者与所有 rank 建链，后者只与同 rail 的 GPU 建链（`nccl.cu:98`、`src/gin/gin_host.cc:141-155`）。Rail 模式在大规模下显著减少连接与 QP 数量；V1 在低延迟模式下用 NVSHMEM 的 team 切分、在普通模式下用按节点代表 rank 组织的连接来模拟同样的划分，V2 则把它变成 communicator 的一项属性。
 
-**差别四：资源申请方式。** V1 通过环境变量配置 NVSHMEM 的 QP（`NVSHMEM_IBGDA_NUM_RC_PER_PE`、`NVSHMEM_QP_DEPTH`，`legacy.py:110`、`:113-114`），属于先设环境变量、再由库内部处理。V2 把需求写进结构体交给 `ncclDevCommCreate`：上下文数、队列深度、signal 数、流量类别、连接类型（`nccl.cu:92-98`，字段含义见 `core.h:98-104`），由 NCCL 分配并保证可用范围。另外 `ncclGin` 支持三种资源共享粒度（GPU、CTA、THREAD，`src/include/nccl_device/gin/gin_device_common.h:56-60`），DeepEP 据此实现「多个 SM 共享 QP 池」与「单 SM 独占 QP」两种模式（`comm.cuh:56-86`）；V1 的 NVSHMEM 配置没有对应的细粒度控制。
+**差别四：资源申请方式。** 这一层的差别不只是「环境变量」与「结构体」两种写法，而是申请发生的时机、作用域与可观测性都不同。
+
+V1 的申请发生在 NVSHMEM 初始化之前，靠环境变量完成。Python 侧 `Buffer.__init__` 在调用 `runtime.sync` 之前设置一组变量（`deep_ep/buffers/legacy.py:106-126`）：`NVSHMEM_IB_ENABLE_IBGDA=1` 启用 IBGDA，`NVSHMEM_IBGDA_NUM_RC_PER_PE` 指定每 PE 的 RC 队列数，`NVSHMEM_QP_DEPTH` 指定队列深度（`:113-114`），另有 `NVSHMEM_MAX_TEAMS`、`NVSHMEM_CUMEM_GRANULARITY` 等控制 team 数量与内存粒度。C++ 侧 `nvshmem::init`（`csrc/kernels/backend/nvshmem.cu:49-76`）在 `nvshmemx_init_attr` 时读取这些变量，由库内部一次性建立 PE、QP 与连接；随后 `nvshmem::alloc` 从对称堆分配缓冲区（`csrc/legacy/buffer.hpp:268`）。这条路径是进程级、隐式、初始化后不可更改：DeepEP 侧没有回读接口，只能假定库按设定值分配。
+
+V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函数先填 `ncclDevCommRequirements_t reqs`（`csrc/kernels/backend/nccl.cu:85-98`）：`ginContextCount` 取自 `num_allocated_qps`，`ginQueueDepth` 取 `kGinQPDepth`，`ginSignalCount` 取 `num_ranks + 2 * 2`，`ginConnectionType` 按模式选 RAIL 或 FULL，另有 `ginExclusiveContexts` 与 `ginTrafficClass`。随后 `ncclDevCommCreate(comm, &reqs, ...)`（`:108`）由 NCCL 据此分配 QP、signal/counter 表与连接，并把结果写进 `dev_comm`。这条路径是声明式、可查询、随 devComm 生命周期管理：内核可以直接读 `dev_comm` 中的 context 数与 signal 表（`comm.cuh:169-173` 用 `getSignalShadowPtr` 与 `signals_table.buffer` 做 barrier），释放由 `ncclDevCommDestroy` 完成（`nccl.cu:161`）。`num_allocated_qps` 本身由 Python 侧按模式算出 17 / 65 / 129（`elastic.py:328-335`），再经 `csrc/elastic/buffer.hpp:87,114` 传入。
+
+两者的区别可以归为四点。配置方式上，V1 是进程环境变量、V2 是结构体参数。作用域上，V1 是 PE 级全局配置、V2 是 per-devComm 配额，每个 `ElasticBuffer` 各有一份。可观测性上，V1 侧没有回读接口，只能依赖 NVSHMEM 自身输出与 C++ 侧打印；V2 的 `dev_comm` 携带实际资源信息（`src/dev_runtime.cc:1060-1067` 的 dump 可见连接数、signal 数与上下文数）。生命周期上，V1 随 NVSHMEM 的全局 init/finalize，V2 随 devComm 的创建与销毁。此外 V2 还能在内核里按 GPU、CTA、THREAD 三种粒度共享 QP（`src/include/nccl_device/gin/gin_device_common.h:56-60`，`comm.cuh:56-86`），这是 V1 的环境变量配置没有提供的控制维度。
 
 把四层差别合起来看，换后端得到的收益有六项，都能在源码或文档里对上：
 
@@ -472,6 +478,8 @@ static void __instantiate_kernel() {{
 
 第 1 阶段产生「量」，第 2 阶段把「量」变成「位置」，第 3 阶段按「位置」搬运，收尾阶段保证搬运已完成。另外只有 SM 0 的 notify warps 继续执行等待、对齐、前缀和与写 Host workspace，其他 SM 的 notify warps 在 `:79-115` 的规约后即结束，`kNumNotifyWarps = 4` 定义在 `dispatch.hpp:130`。
 
+这里有两处容易误解。其一，两组 warp 是**并行**的，不是先后阶段：notify warps 与 dispatch warps 在同一内核里各自循环，唯一的共同同步点是内核入口的 `gpu_barrier`（`:74-76`，tag 为 `kDispatchTag0`），之后互不等待；dispatch warp 也会自己读 `topk_idx`（`:318-320`），因为搬运时必须知道当前 token 的目标，notify 的统计结果并不是它的输入。其二，计数的用途在接收端而非发送端：dispatch warp 分配 slot 用的是 workspace 中按目标 rank 索引的原子计数器（`:344-345`），只需保证「同一目标 rank 的 slot 不重复」；而接收缓冲区要按 rank 与 expert 分段，段大小必须由全体发送方的发送量汇总得到，所以计数只能由 notify warps 跨 block、跨 rank 汇总（`:110-178`），再用前缀和变成偏移（`:232-257`）。
+
 **第 1 阶段：运行时动态计数**（`dispatch.cuh:79-115`）。参与统计的是 1.2 节定义的 notify warps，即 `dispatch.cuh:79` 判断为 `warp_idx < kNumNotifyWarps` 的那四个 warp。它们逐 token 读 `topk_idx`，用共享内存原子加统计「每个 expert 收到几个 token」和「每个 rank 收到几个 token」，后者对同一 token 的多个专家做去重。下面这段代码要重点看 `:98-99` 的 lane 分工、`:101` 的专家计数与 `:105-106` 的去重计数。
 
 ```cpp
@@ -499,6 +507,8 @@ static void __instantiate_kernel() {{
 计数随后要发给各对端，这里按数据形态分成两类：`dispatch.cuh:151-158` 用 `gin.put_value<team_t>` 把 rank 计数逐个写到各 peer 的 workspace（`:157` 另传 `ncclGinOptFlagsAggregateRequests`），`:161-170` 在 NVLink 可达时同样用 `put_value` 逐元素写 expert 计数，而 `:171-177` 的 RDMA 分支改用 `gin.put<team_t>` 把整段计数值批量拷到对端（`:176`）——两段合起来才是 `:151-178` 的完整通知过程，不能笼统说成「全部用 put_value」。这就是**用 GIN 完成控制信息的交换**。SM 0 还负责等待对端计数、对齐 expert 数量、写 Host workspace（`:183-230`）：`:215` 的 `expert_count[i] = math::align(sum, kExpertAlignment)` 把每个专家的 token 数对齐到 `kExpertAlignment` 的倍数，`:224` 的 `if constexpr (kDoCPUSync)` 决定要不要把计数写进 mapped host workspace 供 CPU 读取。
 
 **第 2 阶段：前缀和定位**（`dispatch.cuh:232-257`）。第 1 阶段得到的是「各段有多少个 token」，本阶段把它换算成「各段从哪里开始」。`do_psum`（`:234-250`）用 `ptx::warp_inclusive_sum` 做 warp 内前缀和，warp 0 对 rank 计数做包含式前缀和写入 `psum_num_recv_tokens_per_scaleup_rank`（`:251-253`），warp 1 对 expert 计数做排他式前缀和写入 `psum_num_recv_tokens_per_expert`（`:254-256`）。这两个数组的语义写在 `EPHandle` 的 docstring（`deep_ep/buffers/elastic.py:38-48`）：前者最后一项等于接收 token 总数，且同一 token 的多个专家落在同一 rank 时只计一次；后者按 `expert_alignment` 填充。它们是后面 copy epilogue 内核与用户侧 `EPHandle` 判断「某 rank 的 token 放在接收缓冲区哪一段」的依据，也是不规则布局得以精确定位的关键。
+
+由此可以回答一个时序问题：dispatch warps 开始搬运时，前缀和可能还没算完，为什么不会写错位置。原因是数据分两阶段落位。dispatch 阶段只把 token 写进目标 rank 接收缓冲区的空闲 slot，slot 由原子计数器分配，地址是布局中的固定偏移（`:266-268`、`:373-374`），不依赖 `psum`；`psum` 供随后的 copy epilogue 使用，它由 `:403` 的 Programmatic Dependent Launch 启动，负责把接收缓冲区按 `psum` 整理成用户张量（`csrc/kernels/elastic/dispatch.hpp:232-340`）。所以搬运可以先于布局完成，但内核结束必须等齐：`:397-400` 的 `gpu_barrier` 要求全体 warp 参与，notify 的计数交换与前缀和在此之前完成。若对端计数迟迟不到，notify 会卡在 `:183-201` 的等待（带超时诊断），dispatch warps 仍可继续搬运，代价是内核收尾被拖住。
 
 **第 3 阶段：逐 token 搬运与路径分流**（`dispatch.cuh:259-395`）。偏移确定后，dispatch warps 才能开始搬运。每个 warp 先按 `comm::get_qp_mode` 取自己的 QP 与共享模式，构造 `NCCLGin`（`:67-71`，这层封装在 2.5 节展开）；随后循环处理 token：用 TMA 把 hidden 与 SF 搬入共享内存（`:283-312`，`tma_load_1d` 封装在 `ptx.cuh:124-136`，用 mbarrier 的完成字节数通知；SF 部分走 `cp_async`）、读 top-k 索引（`:314-326`）、用原子计数分配目标 slot（`:336-351`）。`atomicAdd` 作用于 workspace 中的发送计数器（`:345`），`if constexpr (kReuseSlotIndices)`（`:338-342`）则在传入缓存 handle 时直接读取上次的 `dst_buffer_slot_idx`，跳过重新计数。
 
@@ -656,7 +666,7 @@ V1 的初始化分两条线，都不经过 NCCL：机内用 CUDA IPC 共享内�
 
 这三行决定了 V1 跨节点通信由 GPU 侧直接发起 RDMA；`:113-126` 还设置了 `NVSHMEM_QP_DEPTH`、`NVSHMEM_MAX_TEAMS`、`NVSHMEM_CUMEM_GRANULARITY` 等变量，用于保证在途请求数、限制 team 数量与分配粒度。
 
-C++ 侧 `csrc/legacy/buffer.hpp:232-280` 完成 IPC handle 的导入映射（`:232-253`，其中 `:242` 调用 `open_mem_handle`），并在需要时调 `nvshmem::init` 与 `nvshmem::alloc`（`:255-285`，调用点在 `:264-268`）。`nvshmem::init` 的实现在 `csrc/kernels/backend/nvshmem.cu:49-76`：用 unique ID 初始化 NVSHMEM（`:53-57`），再按 `team_split_stride` 切出跨节点 RDMA 子 team（`:60-71` 的 `nvshmem_team_split_strided`，条件是 `num_ranks > team_split_stride`），最后做一次全体 barrier（`:74`）。机内部分则由 `shared_memory::MemHandle` 走 CUDA IPC（`csrc/legacy/buffer.hpp:49`、`:132-136`），默认 `cudaIpcGetMemHandle` / `cudaIpcOpenMemHandle`（`csrc/utils/shared_memory.hpp:96`、`:111`）；`allow_mnnvl` 为真时还有 `CUmemFabricHandle` 变体（同文件 `:91-94`、`:101-108`）。
+C++ 侧 `csrc/legacy/buffer.hpp:232-280` 完成 IPC handle 的导入映射（`:232-253`，其中 `:242` 调用 `open_mem_handle`），并在需要时调 `nvshmem::init` 与 `nvshmem::alloc`（`:255-285`，调用点在 `:264-268`）。`nvshmem::init` 的实现在 `csrc/kernels/backend/nvshmem.cu:49-76`：用 unique ID 初始化 NVSHMEM（`:53-57`），再按 `team_split_stride` 切子 team（`:60-71` 的 `nvshmem_team_split_strided`，条件是 `team_split_stride > 0` 且 `num_ranks > team_split_stride`；调用方在普通模式传 0、低延迟模式传 `LEGACY_NUM_MAX_NVL_PEERS`，见 `csrc/legacy/buffer.hpp:264-265`），最后做一次全体 barrier（`:74`）。机内部分则由 `shared_memory::MemHandle` 走 CUDA IPC（`csrc/legacy/buffer.hpp:49`、`:132-136`），默认 `cudaIpcGetMemHandle` / `cudaIpcOpenMemHandle`（`csrc/utils/shared_memory.hpp:96`、`:111`）；`allow_mnnvl` 为真时还有 `CUmemFabricHandle` 变体（同文件 `:91-94`、`:101-108`）。
 
 V2 去掉了这条依赖：`deep_ep/buffers/elastic.py` 中不再有任何 NVSHMEM 初始化，跨节点数据统一经 `gin.put` / `gin.get` 走 NCCL Gin。下表按通信域对比两代，注意机内路径也一并改变了；读表时关注「机内」一行，它说明后端切换不只是换了一个跨节点 API。
 
