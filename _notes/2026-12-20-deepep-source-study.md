@@ -243,9 +243,11 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 三者构成一条单向调用链：Python 经 pybind 进入 C++ runtime；runtime 让 `*Runtime::generate` 拼出一段包含 `.cuh` 的源码；`jit::compiler` 用 nvcc 把它编译成 CUBIN；`jit::launch_kernel` 启动内核；内核在 GPU 上执行，并直接调用 NCCL 的设备侧 API。这样分层不是为了语言多样，而是三件事各自只能在对应位置完成：Python 不能直接写 CUDA 或调用 CUDA Driver API；C++ 宿主代码不能做 GPU 并行计算；CUDA 设备代码不能管理 Python 对象与资源生命周期。另一个原因是 V2 需要按运行期配置特化内核，设备代码必须以源码形式保留，安装期不能预先编译成 `.so`，这正是 `.cuh` 与 V1 的 `.cu` 分开存放的原因。
 
-`deep_ep._C` 就是这三类文件中宿主侧部分的编译产物（`setup.py:207`），内容全部运行在 CPU：pybind 绑定、`ElasticBuffer` runtime、JIT 启动器与编译器、NCCL 与 NVSHMEM 适配。它不含 dispatch 与 combine 内核，那些内核在运行期由 `.cuh` 编译成 CUBIN，再由 `_C` 里的启动器加载执行。
+`deep_ep._C` 不是一个以 `.C` 结尾的源文件，而是 Python 的扩展模块名：`deep_ep` 是包名，`._C` 是包内的子模块，安装后对应一个共享库 `_C.cpython-3xx-x86_64-linux-gnu.so`（Linux）或 `.pyd`（Windows）。`_C` 这个命名是 Python 扩展的惯例，表示「底层实现」，PyTorch 自己的 `torch._C` 也是同一命名方式；`CUDAExtension(name='deep_ep._C', ...)`（`setup.py:207`）只是让 setuptools 把编译产物装成这个名字，`comm.py:8` 的 `import deep_ep._C as _C` 就是导入它。
 
-从调用方看，DeepEP 没有被注册成 `nn.Module`，也没有 hook 机制。上层模型的做法是显式 import、构造 buffer、在前向里调用：
+它承载的是三类文件中的宿主侧部分，内容全部运行在 CPU：pybind 绑定、`ElasticBuffer` runtime、JIT 启动器与编译器、NCCL 与 NVSHMEM 适配。它不含 dispatch 与 combine 内核，那些内核在运行期由 `.cuh` 编译成 CUBIN，再由 `_C` 里的启动器加载执行。
+
+从调用方看，DeepEP 没有被注册成 `nn.Module`，也没有 hook 机制。这里说的 hook 指 PyTorch 注册在模块或张量上的回调（`register_forward_hook`、`register_full_backward_hook`、`tensor.register_hook` 等），在 forward 前后或梯度计算时自动触发；DeepEP 不是计算层，没有可供挂载的 forward，因此不能靠 hook 自动插入通信。上层模型的做法是显式 import、构造 buffer、在前向里调用：
 
 1. 构造 `ElasticBuffer`：传 `ProcessGroup`、缓冲区大小、`hidden`、`num_max_tokens_per_rank`、`num_experts`、`num_topk` 等，构造期完成 communicator、窗口、devComm 与对称内存的准备。
 2. 模型自己的 gate 算出 `topk_idx` 与 `topk_weights`，这一步 DeepEP 不参与。
