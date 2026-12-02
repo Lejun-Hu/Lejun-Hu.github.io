@@ -243,6 +243,21 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 三者构成一条单向调用链：Python 经 pybind 进入 C++ runtime；runtime 让 `*Runtime::generate` 拼出一段包含 `.cuh` 的源码；`jit::compiler` 用 nvcc 把它编译成 CUBIN；`jit::launch_kernel` 启动内核；内核在 GPU 上执行，并直接调用 NCCL 的设备侧 API。这样分层不是为了语言多样，而是三件事各自只能在对应位置完成：Python 不能直接写 CUDA 或调用 CUDA Driver API；C++ 宿主代码不能做 GPU 并行计算；CUDA 设备代码不能管理 Python 对象与资源生命周期。另一个原因是 V2 需要按运行期配置特化内核，设备代码必须以源码形式保留，安装期不能预先编译成 `.so`，这正是 `.cuh` 与 V1 的 `.cu` 分开存放的原因。
 
+`deep_ep._C` 就是这三类文件中宿主侧部分的编译产物（`setup.py:207`），内容全部运行在 CPU：pybind 绑定、`ElasticBuffer` runtime、JIT 启动器与编译器、NCCL 与 NVSHMEM 适配。它不含 dispatch 与 combine 内核，那些内核在运行期由 `.cuh` 编译成 CUBIN，再由 `_C` 里的启动器加载执行。
+
+从调用方看，DeepEP 没有被注册成 `nn.Module`，也没有 hook 机制。上层模型的做法是显式 import、构造 buffer、在前向里调用：
+
+1. 构造 `ElasticBuffer`：传 `ProcessGroup`、缓冲区大小、`hidden`、`num_max_tokens_per_rank`、`num_experts`、`num_topk` 等，构造期完成 communicator、窗口、devComm 与对称内存的准备。
+2. 模型自己的 gate 算出 `topk_idx` 与 `topk_weights`，这一步 DeepEP 不参与。
+3. 调用 `buffer.dispatch(x, topk_idx, topk_weights, ...)`，得到 `recv_x`、`recv_topk_idx`、`recv_topk_weights`、`EPHandle`、`EventOverlap`（`README.md:190-199`）。
+4. 专家网络计算后调用 `buffer.combine(x, handle, topk_weights=...)` 回收并加权求和（`README.md:229-234`）。
+
+`dispatch` 的参数分三类：数据与路由（`x`、`topk_idx`、`topk_weights`）、布局控制（`num_experts`、`num_max_tokens_per_rank`、`expert_alignment`、`do_expand`）、执行控制（`num_sms`、`num_qps`、`async_with_compute_stream`、`handle`），完整签名与说明见 `elastic.py:855-923`。返回值中的 `EPHandle` 携带布局信息，combine 靠它反向寻址；它也可以作为 `handle` 传回下一次 dispatch，跳过重复的布局计算与 CPU 同步（`:906-908`）。
+
+训练与推理的调用序列不同。训练时 forward 是「路由 → dispatch → 专家 → combine」，反向时两者对调：dispatch 的反向是 combine，combine 的反向是 dispatch（`README.md:207-252`）。推理 decode 则用缓存 handle 复用上次布局、跳过 CPU 同步，序列是「dispatch（带 cached_handle）→ 专家 → combine」（`README.md:289-328`）。`tests/elastic/test_ep.py` 的 `test_dispatch_combine`（`:59`）把这些参数组合成可运行的测试，是核对调用方式最直接的入口。
+
+因此分工可以概括为：模型负责算路由、算专家、管理训练或推理的调度；DeepEP 负责按路由搬运 token，并在 combine 时按原路由回收归约。它不提供 gate，也不做专家计算。
+
 如果不想从头读到尾，可以按下面六步建立框架，每一步都能独立验证：
 
 1. 先跑 `tests/elastic/test_ep.py`，看 `test_dispatch_combine`（`:59`）如何构造 buffer、生成路由、调用 `dispatch`/`combine` 并校验结果（`:65-76`），先建立「输入什么、输出什么」的直觉。
