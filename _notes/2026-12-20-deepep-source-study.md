@@ -239,6 +239,10 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 读表结论：与通信直接相关的是设备侧头文件中的两处——`common/handle.cuh` 把 NCCL 的设备侧 API 包成「按目标 rank 自动选路」的接口，`impls/dispatch.cuh` 与 `impls/combine.cuh` 负责布局计算与实际搬运；`csrc/` 与 Python 层都不参与数据搬运。初读时把注意力放在这两处即可。
 
+目录里同时存在 `.py`、`.hpp`/`.cu`、`.cuh` 三类文件，它们对应三个不同的执行位置。`.py` 运行在 Python 解释器，负责用户接口与策略：参数整理、SM 与 QP 计算、`EPHandle`、与 PyTorch 的 tensor、流和事件对接。`.hpp` 与 `.cu` 是宿主侧 C++，由 `setup.py` 编译进 `deep_ep._C`（`setup.py:100-127` 列出来源，`:207` 创建 `CUDAExtension`）：pybind 绑定、`ElasticBuffer` runtime、JIT 编译器、NCCL 与 NVSHMEM 适配都在这里，运行在 CPU，负责构造资源、校验参数、拼源码与启动内核。`.cuh` 是设备侧 CUDA 源码，不参与安装期编译，随包分发，由 JIT 在运行期读入并按实际配置特化，最终在 GPU 上执行。
+
+三者构成一条单向调用链：Python 经 pybind 进入 C++ runtime；runtime 让 `*Runtime::generate` 拼出一段包含 `.cuh` 的源码；`jit::compiler` 用 nvcc 把它编译成 CUBIN；`jit::launch_kernel` 启动内核；内核在 GPU 上执行，并直接调用 NCCL 的设备侧 API。这样分层不是为了语言多样，而是三件事各自只能在对应位置完成：Python 不能直接写 CUDA 或调用 CUDA Driver API；C++ 宿主代码不能做 GPU 并行计算；CUDA 设备代码不能管理 Python 对象与资源生命周期。另一个原因是 V2 需要按运行期配置特化内核，设备代码必须以源码形式保留，安装期不能预先编译成 `.so`，这正是 `.cuh` 与 V1 的 `.cu` 分开存放的原因。
+
 如果不想从头读到尾，可以按下面六步建立框架，每一步都能独立验证：
 
 1. 先跑 `tests/elastic/test_ep.py`，看 `test_dispatch_combine`（`:59`）如何构造 buffer、生成路由、调用 `dispatch`/`combine` 并校验结果（`:65-76`），先建立「输入什么、输出什么」的直觉。
