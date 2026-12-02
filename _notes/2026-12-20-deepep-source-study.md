@@ -217,6 +217,39 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 这是全文核心章节。上一章说明了「为什么需要专门的库」，本章回答「一次调用具体怎么跑起来」，并按初始化期与调用期两个时机把代码分层。读完应能回答：一次 `dispatch` 从 Python 到 GPU 内核经过哪几层、每层消费哪一类 NCCL 能力、哪些步骤只在构造时做一次。DeepEP 对 NCCL 的使用方式与直觉不同：它**不调用 NCCL 的集合通信 API**，而是复用 NCCL 提供的四项底层能力——communicator 句柄、`ncclDevComm` 设备上下文、对称内存窗口与 LSA 指针、GIN 设备侧 API，分别在 2.1、2.2 与 2.5 展开。
 
+在展开调用链之前，先给出一张代码地图。V2 的代码分布在四个位置：Python 包负责接口与策略；`deep_ep/include/deep_ep/` 下随包分发的设备侧头文件负责布局计算与数据搬运，是真正发起通信的地方；`csrc/` 负责构造资源、拼源码与启动内核；`tests/` 提供可运行的最小示例。下表按这四类列出关键文件与职责，读表时注意「设备侧头文件」一行：其余位置都在为它准备资源或启动它。
+
+| 位置 | 关键文件 | 职责 |
+|------|---------|------|
+| Python 接口 | `deep_ep/buffers/elastic.py` | `ElasticBuffer` 与 `EPHandle`：参数整理、SM/QP 计算、handle 生命周期（2.1、2.3、2.6） |
+| | `deep_ep/utils/comm.py` | 取得、复用或自建 NCCL communicator（2.1） |
+| | `deep_ep/utils/event.py`、`math.py`、`gate.py`、`refs.py` | 流事件、FP8 转换、测试路由与参考实现，不参与通信 |
+| 设备侧头文件 | `deep_ep/include/deep_ep/common/handle.cuh` | `NCCLGin` 封装：Team 判定、LSA 指针、put/get/signal（2.5） |
+| | `common/comm.cuh` | `gpu_barrier` 与 `get_qp_mode`：到达保证、QP 分配（2.5） |
+| | `common/layout.cuh`、`common/ptx.cuh` | 缓冲区布局与 slot 地址、TMA 与 PTX 指令封装（2.4） |
+| | `impls/dispatch.cuh`、`impls/combine.cuh` | dispatch 与 combine 内核：计数、前缀和、搬运、反向路由（2.4、2.6） |
+| | `impls/hybrid_*.cuh`、`impls/*_epilogue.cuh` | hybrid 模式的混合路径与 copy/reduce 收尾 |
+| 宿主侧 runtime | `csrc/elastic/buffer.hpp` | `ElasticBuffer` runtime：构造四步、参数校验、启动内核（2.2、2.3） |
+| | `csrc/kernels/backend/nccl.cu` | `NCCLSymmetricMemoryContext`：devComm、窗口、LSA 指针（2.2） |
+| | `csrc/kernels/backend/symmetric.hpp` | 三种对称内存实现（2.7） |
+| JIT | `csrc/kernels/elastic/*.hpp` | 每个内核对一个 `*Runtime`：拼源码、build、launch（2.3） |
+| | `csrc/jit/compiler.hpp`、`handle.hpp`、`launch_runtime.hpp` | 缓存、nvcc 编译、CUBIN 加载与启动（2.3） |
+| 测试 | `tests/elastic/test_ep.py` 等 | 可运行的最小调用与正确性校验 |
+| V1（不展开） | `csrc/legacy/`、`csrc/kernels/legacy/`、`deep_ep/buffers/legacy.py` | 仅在 2.8 节作为对照出现 |
+
+读表结论：与通信直接相关的是设备侧头文件中的两处——`common/handle.cuh` 把 NCCL 的设备侧 API 包成「按目标 rank 自动选路」的接口，`impls/dispatch.cuh` 与 `impls/combine.cuh` 负责布局计算与实际搬运；`csrc/` 与 Python 层都不参与数据搬运。初读时把注意力放在这两处即可。
+
+如果不想从头读到尾，可以按下面六步建立框架，每一步都能独立验证：
+
+1. 先跑 `tests/elastic/test_ep.py`，看 `test_dispatch_combine`（`:59`）如何构造 buffer、生成路由、调用 `dispatch`/`combine` 并校验结果（`:65-76`），先建立「输入什么、输出什么」的直觉。
+2. 读 `deep_ep/buffers/elastic.py` 的 `__init__` 与 `dispatch`，看 Python 层如何取 communicator（`:301`）、算 SM 与 QP、构造并返回 `EPHandle`（2.1、2.3）。
+3. 读 `csrc/elastic/buffer.hpp` 的构造函数与 `csrc/kernels/backend/nccl.cu`，看构造期四步如何产出 `dev_comm` 与 `window`（2.2）。
+4. 读 `csrc/kernels/elastic/dispatch.hpp`，看 `generate → build → launch` 如何把模板参数变成一次内核启动（2.3）。
+5. 进入 `deep_ep/include/deep_ep/impls/dispatch.cuh`，按计数、前缀和、搬运三个阶段读内核（2.4）。
+6. 回到 `common/handle.cuh` 与 `common/comm.cuh`，确认内核里的 `gin.put`、`get_sym_ptr`、`gpu_barrier` 各自映射到哪个 NCCL API（2.5），最后用 `combine.cuh` 与 `EPHandle` 收尾（2.6）。
+
+这条路径与本章节序一致：2.1 → 2.2 → 2.3 → 2.4 → 2.5 → 2.6。只关心「数据怎么发出去」时，第 5、6 步是重点；只关心「资源怎么准备好」时，第 2、3 步足够。
+
 先给出全链路总览。下表以 `dispatch` 为样本列出调用链，回答「哪些步骤属于哪个时机」这一阅读主线，其中「时机」一列区分初始化期与每次调用期，这是避免把不同阶段的调用误读成连续流程的关键。`combine` 复用第 1、2 步的同一批产物，第 3 至 6 步是结构对称的另一条分支：入口换成 `ElasticBuffer.combine`、内核换成 `combine.cuh`，差异集中在 2.6 节。
 
 | 步骤 | 时机 | 入口 | 产物 |
