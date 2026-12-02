@@ -217,7 +217,7 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 这是全文核心章节。上一章说明了「为什么需要专门的库」，本章回答「一次调用具体怎么跑起来」，并按初始化期与调用期两个时机把代码分层。读完应能回答：一次 `dispatch` 从 Python 到 GPU 内核经过哪几层、每层消费哪一类 NCCL 能力、哪些步骤只在构造时做一次。DeepEP 对 NCCL 的使用方式与直觉不同：它**不调用 NCCL 的集合通信 API**，而是复用 NCCL 提供的四项底层能力——communicator 句柄、`ncclDevComm` 设备上下文、对称内存窗口与 LSA 指针、GIN 设备侧 API，分别在 2.1、2.2 与 2.5 展开。
 
-先给出全链路总览。下表回答「哪些步骤属于哪个时机」这一阅读主线，其中「时机」一列区分初始化期与每次调用期，这是避免把不同阶段的调用误读成连续流程的关键。
+先给出全链路总览。下表以 `dispatch` 为样本列出调用链，回答「哪些步骤属于哪个时机」这一阅读主线，其中「时机」一列区分初始化期与每次调用期，这是避免把不同阶段的调用误读成连续流程的关键。`combine` 复用第 1、2 步的同一批产物，第 3 至 6 步是结构对称的另一条分支：入口换成 `ElasticBuffer.combine`、内核换成 `combine.cuh`，差异集中在 2.6 节。
 
 | 步骤 | 时机 | 入口 | 产物 |
 |------|------|------|------|
@@ -228,7 +228,7 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 | 5. JIT 生成、编译、启动 | 每次 `dispatch` | `generate` → `build` → `launch`（`dispatch.hpp:227-229`） | 特化后的 CUDA 内核 |
 | 6. GPU 内核执行 | 每次 `dispatch` | `dispatch_impl`（`deep_ep/include/deep_ep/impls/dispatch.cuh:32`） | 接收缓冲区 + `EPHandle` |
 
-第 1、2 步只在 `ElasticBuffer` 构造时执行一次，产物被后续所有调用复用；第 3 至 6 步每次 `dispatch` 都重复，其中第 5 步有编译缓存，并非每次都真的重新编译。下表之后的调用链按层级展开，箭头表示调用关系而非时间上的连续执行，读图时重点看第 1、2 步的产物（`dev_comm`、`window`）如何在第 4、6 步被当作参数传入。
+第 1、2 步只在 `ElasticBuffer` 构造时执行一次，产物被后续所有调用复用；第 3 至 6 步每次 `dispatch` 或 `combine` 都重复，其中第 5 步有编译缓存，并非每次都真的重新编译。下表之后的调用链按层级展开，箭头表示调用关系而非时间上的连续执行，读图时重点看第 1、2 步的产物（`dev_comm`、`window`）如何在第 4、6 步被当作参数传入。
 
 ```
 ElasticBuffer.dispatch()                     deep_ep/buffers/elastic.py:855
@@ -645,7 +645,7 @@ QP 的分配由 `comm::get_qp_mode`（`deep_ep/include/deep_ep/common/comm.cuh:5
 
 上一节闭合了内核的选路问题，本节回答「dispatch 算出的布局怎样被 combine 复用」。这个问题从 2.4 节的产物引出：前缀和、slot 索引、源元数据都是内核算出来的，若 combine 再算一遍既浪费又可能与前次不一致。读完应能回答：`EPHandle` 保存哪些字段、各字段在 combine 中起什么作用、缓存 handle 如何跳过重复计算。
 
-dispatch 把 token 送到目标 rank，combine 要把专家算完的结果按原路由送回并归约。两者之间靠 `EPHandle` 传递布局信息，这是 V2 接口设计里值得单独看的一点。
+2.3 与 2.4 节以 dispatch 为主线，它把 token 送到目标 rank；本节补齐 combine，它要把专家算完的结果按原路由送回并归约。两者之间靠 `EPHandle` 传递布局信息，这是 V2 接口设计里值得单独看的一点。
 
 `EPHandle`（`deep_ep/buffers/elastic.py:25-192`，其中 `:25-57` 是类 docstring、`:59-98` 是 `__init__`、`:100-192` 是确定性排序用的 `deterministic_sort`）由 `dispatch` 构造（`:1001-1014`）并在 `:1033` 返回。下表列出它保存的主要字段及其在 combine 中的用途，字段语义来自类 docstring（`:38-55`），读表时关注「用途」一列：它们共同构成反向路由所需的全部信息。
 
