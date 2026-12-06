@@ -367,7 +367,7 @@ Group B（PyTorch ProcessGroup）
 
 读图结论：判断一份资源属于谁，看它挂在哪一层——communicator 跟 group 走，devComm、窗口与对称内存跟 buffer 走。因此同一 group 再加一个 buffer，会多出一份 devComm 与窗口以及相应的 QP、signal 配额，但不会新建 communicator；换一个 group，则连 communicator 也是新的。生命周期同样按层划分：communicator 由 `NCCLCommHandle` 管理，复用时 `managed=False` 表示不负责销毁（`comm.py:11-37`）；buffer 的资源由 `NCCLSymmetricMemoryContext::finalize` 释放，先注销窗口、再销毁 devComm、最后释放对称内存（`nccl.cu:155-163`）；`explicitly_destroy` 决定是否在 Python 侧显式调用 `destroy()`（`elastic.py:344-345`）。
 
-V2 的获取逻辑集中在 `get_nccl_comm_handle`（`deep_ep/utils/comm.py:42-75`），有三条分支。下面这段代码要重点看 `:57`、`:62` 与 `:68-74` 三个判断点：`comm.py` 的参数 `group` 是 PyTorch 的 `ProcessGroup`（`torch.distributed` 中一组 rank 的通信组），`backend._comm_ptr()` 是较新 PyTorch 暴露的 NCCL communicator 裸指针 getter。
+V2 的获取逻辑集中在 `get_nccl_comm_handle`（`deep_ep/utils/comm.py:42-75`），有三条分支。下面这段代码要重点看 `:57`、`:62` 与 `:66-74` 三个判断点：`comm.py` 的参数 `group` 是 PyTorch 的 `ProcessGroup`（`torch.distributed` 中一组 rank 的通信组）。`group._get_backend(torch.device('cuda'))`（`:61`）取到该组的 NCCL 后端对象，`backend._comm_ptr()`（`:63`）则是这个对象上的一个 **getter**：getter 指只读取对象内部状态、不改变状态的访问器方法，这里它把后端内部保存的 `ncclComm_t` 转成 Python 整数返回，调用一次只是取一个地址，不建链、不分配资源，也不增加引用计数。返回「裸指针」有两层含义：一是它是整型地址而非封装对象，没有所有权语义，communicator 仍归 `ProcessGroup` 所有，所以 `comm.py:63` 构造 `NCCLCommHandle(..., managed=False)`，表示 DeepEP 不负责销毁它，一旦 `ProcessGroup` 先析构，这个地址就失效；二是方法名带下划线，属于 PyTorch 的私有接口，不承诺跨版本稳定，因此 `comm.py:62` 先用 `hasattr` 探测，缺失时退回自建分支。
 
 ```python
 # 中文注释为笔记所加（以「笔记：」开头）；以下为 deep_ep/utils/comm.py:55-75 原文，未省略
