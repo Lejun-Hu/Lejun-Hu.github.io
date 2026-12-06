@@ -215,9 +215,54 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 ## 二、从 Python 调用到 GPU 内核：完整代码骨架
 
-这是全文核心章节。上一章说明了「为什么需要专门的库」，本章回答「一次调用具体怎么跑起来」，并按初始化期与调用期两个时机把代码分层。读完应能回答：一次 `dispatch` 从 Python 到 GPU 内核经过哪几层、每层消费哪一类 NCCL 能力、哪些步骤只在构造时做一次。DeepEP 对 NCCL 的使用方式与直觉不同：它**不调用 NCCL 的集合通信 API**，而是复用 NCCL 提供的四项底层能力——communicator 句柄、`ncclDevComm` 设备上下文、对称内存窗口与 LSA 指针、GIN 设备侧 API，分别在 2.1、2.2 与 2.5 展开。
+这是全文核心章节。上一章说明了「为什么需要专门的库」，本章回答「一次调用具体怎么跑起来」，并按初始化期与调用期两个时机把代码分层。读完应能回答：一次 `dispatch` 从 Python 到 GPU 内核经过哪几层、每层消费哪一类 NCCL 能力、哪些步骤只在构造时做一次。DeepEP 对 NCCL 的使用方式与直觉不同：它**不调用 NCCL 的集合通信 API**，而是复用 NCCL 提供的四项底层能力——communicator 句柄、`ncclDevComm` 设备上下文、对称内存窗口与 LSA 指针、GIN 设备侧 API，分别在 2.1、2.2 与 2.5 展开。行文顺序是先用 2.0 给出全链路总览，再按初始化期（2.1、2.2）与调用期（2.3 至 2.6）展开。
 
-在展开调用链之前，先给出一张代码地图。V2 的代码分布在四个位置：Python 包负责接口与策略；`deep_ep/include/deep_ep/` 下随包分发的设备侧头文件负责布局计算与数据搬运，是真正发起通信的地方；`csrc/` 负责构造资源、拼源码与启动内核；`tests/` 提供可运行的最小示例。下表按这四类列出关键文件与职责，读表时注意「设备侧头文件」一行：其余位置都在为它准备资源或启动它。
+### 2.0 全链路总览：PyTorch 调用 DeepEP 完成一次 MoE 通信
+
+在拆解初始化与内核之前，先看官方测试用例 `tests/elastic/test_ep.py`。它不依赖任何模型代码，把一次 MoE 通信压缩成几十行调用，是理解接口边界最短的路径；这段代码同时界定了三方分工：上层提供进程组、路由结果与专家计算，DeepEP 提供缓冲区与两次搬运，GPU 内核承担布局计算与实际收发。
+
+`test_dispatch_combine` 的主干是六步，括号内是 DeepEP 在这一步必须提供的接口：
+
+1. 建进程组。`init_dist`（`deep_ep/utils/envs.py:73-115`）用 `torch.distributed` 建 NCCL 组并绑定当前 GPU。DeepEP 不自己建组，构造时直接把 `ProcessGroup` 传进来（2.1）。
+2. 构造 `ElasticBuffer`。这是一次性的资源注册：取 NCCL communicator、申请对称内存、注册窗口、创建 `ncclDevComm` 并配好 QP 与 signal，同时按 `num_max_tokens_per_rank`、`hidden`、`num_experts`、`num_topk` 算出缓冲区大小并固定各区域的地址偏移（2.1、2.2、2.7）。之后所有调用复用这份资源。
+3. 调 `dispatch`。传入本 rank 的 `x`、`topk_idx`、`topk_weights`，拿回本 rank 应收的 `recv_x`、`recv_topk_idx`、`recv_topk_weights`，以及 `EPHandle` 与 `EventOverlap`。参数分三类：数据与路由（`x`、`topk_idx`、`topk_weights`）、布局控制（`num_experts`、`expert_alignment`、`do_expand`）、执行控制（`num_sms`、`num_qps`、`async_with_compute_stream`、`handle`），完整签名见 `elastic.py:855-923`（2.3、2.4）。
+4. 本地 expert 计算。这一步 DeepEP 不参与，测试里用 `generate_pre_combine_data` 按 token 身份造数据代替。
+5. 调 `combine`。把 expert 输出与同一个 `handle` 传回，DeepEP 按 dispatch 记录的源 token、槽位与前缀和反向寻址，送回原 rank 并按 top-k 权重归约，可选叠加 bias（2.5、2.6）。
+6. 调 `destroy`。构造时 `explicitly_destroy=True`，资源由显式调用释放，而不是等析构。
+
+调用顺序可以压成四行（省略参数，`expert_forward` 是上层自己的计算，不是 DeepEP 的接口）：
+
+```python
+buffer = deep_ep.ElasticBuffer(group, num_max_tokens_per_rank=..., hidden=..., num_topk=..., num_experts=...)
+recv_x, recv_topk_idx, recv_topk_weights, handle, event = buffer.dispatch(x, topk_idx, topk_weights)
+y = expert_forward(recv_x)                      # 上层自己的专家计算，DeepEP 不参与
+combined_x, combined_topk_weights, event = buffer.combine(y, handle, topk_weights=recv_topk_weights)
+```
+
+`handle` 是这条链路的枢纽：它记录本次接收布局（源 token 编号、槽位索引、rank 与 expert 前缀和、各专家计数），combine 必须用它反向寻址；把它作为 `handle=` 参数传回下一次 dispatch，则可以跳过布局重算与 CPU 同步（`:906-908`），这是推理 decode 的常用形态。
+
+### 2.0.1 从调用反推：库内部要实现哪几块功能
+
+六步调用对应六块彼此独立的实现，本章后续小节正好逐块展开。读后面的源码时，可以先回到这张表确认当前在看哪一块。
+
+| 功能块 | 上层看到的形式 | 内部要解决的问题 | 章节 |
+|--------|----------------|------------------|------|
+| 资源注册 | `ElasticBuffer(...)` 构造 | 取 communicator、申请对称内存、注册窗口、创建 devComm 与 QP，并固定缓冲区布局 | 2.1、2.2、2.7 |
+| 路由搬运 | `dispatch(...)` | 统计各 rank/expert 接收量、算前缀和、分配槽位、按 NVLink 或 RDMA 分流 | 2.3、2.4 |
+| 反向归约 | `combine(...)` | 用 `recv_src_metadata` 反解源 token、两级归约、叠加 bias | 2.6 |
+| 布局载体 | `EPHandle` | 跨两次调用保存布局，支持缓存复用 | 2.6 |
+| 内核生成 | 首次调用时的编译 | 按运行期参数特化模板、编译成 CUBIN、缓存并启动 | 2.3 |
+| Python 接口 | `deep_ep/buffers/elastic.py` | 参数校验、SM/QP 估算、与 PyTorch 的 tensor、流和事件对接 | 2.1、2.3 |
+
+这张表也解释了为什么 DeepEP 不是一个普通的通信算子：上层只调用两次搬运，库却必须自己完成资源注册、布局计算与内核生成，否则无法把逐 token 的路由映射成固定偏移的收发。
+
+训练与推理的调用序列不同。训练 forward 是「路由 → dispatch → 专家 → combine」，反向时两者对调：dispatch 的反向是 combine，combine 的反向是 dispatch（`README.md:207-252`）。推理 decode 用缓存 handle 复用上次布局、跳过 CPU 同步，序列是「dispatch（带 cached handle）→ 专家 → combine」（`README.md:289-328`）。测试用例里 `test_dispatch_combine`（`tests/elastic/test_ep.py`）把这些参数组合成可运行的矩阵，是核对调用方式最直接的入口。
+
+接入方式是显式的，没有 hook。DeepEP 不是 `nn.Module`，也没有注册在模块或张量上的回调（`register_forward_hook`、`tensor.register_hook` 等），因为它是计算层之外的通信层，没有可供挂载的 forward。上层模型的做法是 import、构造 buffer、在前向里调用 dispatch 与 combine；gate 与专家计算仍由模型自己完成。分工可以概括为：模型负责算路由、算专家、管理训练或推理的调度，DeepEP 负责按路由搬运 token，并在 combine 时按原路由回收归约。
+
+### 2.0.2 代码地图：四类文件与三种执行位置
+
+在展开实现层的调用链之前，先给出一张代码地图。V2 的代码分布在四个位置：Python 包负责接口与策略；`deep_ep/include/deep_ep/` 下随包分发的设备侧头文件负责布局计算与数据搬运，是真正发起通信的地方；`csrc/` 负责构造资源、拼源码与启动内核；`tests/` 提供可运行的最小示例。下表按这四类列出关键文件与职责，读表时注意「设备侧头文件」一行：其余位置都在为它准备资源或启动它。
 
 | 位置 | 关键文件 | 职责 |
 |------|---------|------|
@@ -239,7 +284,9 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 读表结论：与通信直接相关的是设备侧头文件中的两处——`common/handle.cuh` 把 NCCL 的设备侧 API 包成「按目标 rank 自动选路」的接口，`impls/dispatch.cuh` 与 `impls/combine.cuh` 负责布局计算与实际搬运；`csrc/` 与 Python 层都不参与数据搬运。初读时把注意力放在这两处即可。
 
-目录里同时存在 `.py`、`.hpp`/`.cu`、`.cuh` 三类文件，它们大体对应三个不同的执行位置。`.py` 运行在 Python 解释器，负责用户接口与策略：参数整理、SM 与 QP 计算、`EPHandle`、与 PyTorch 的 tensor、流和事件对接。`.hpp` 与 `.cu` 是宿主侧 C++，由 `setup.py` 编译进 `deep_ep._C`（`setup.py:100-127` 列出来源，`:207` 创建 `CUDAExtension`）：pybind 绑定、`ElasticBuffer` runtime、JIT 编译器、NCCL 与 NVSHMEM 适配都在这里，运行在 CPU，负责构造资源、校验参数、拼源码与启动内核。`.cuh` 是 CUDA 头文件，本身不是编译单元，只能被 `#include` 进 `.cu` 或 `.cpp` 后参与编译。V2 把它随包分发（`setup.py:201-205` 的 `package_data`），由 JIT 生成的 `.cu` 在运行期包含它、经 nvcc 编译成 CUBIN，因此内核能按运行期配置特化，而不是在安装期定型。这批头文件多数只含在设备上编译与执行的实体（`__global__` 内核、`__device__` 函数、PTX 内联）：`__global__` 函数由 host 启动，但函数体只生成设备机器码，host 侧只提交启动请求（2.3 节的 `cudaLaunchKernelExC`、`cuLaunchKernel`）；`__device__` 函数更严格，只能被设备代码调用。但 `layout.cuh` 是反例：它的布局结构与偏移计算带 `__host__ __device__` 限定（`deep_ep/include/deep_ep/common/layout.cuh:252-311`、`:202-209`），宿主侧 `csrc/elastic/buffer.hpp:9` 也包含它来算缓冲区大小（`:586-601`）。所以「设备侧」由函数限定符和编译阶段决定，不能从 `.cuh` 后缀推出。
+目录里同时存在 `.py`、`.hpp`/`.cu`、`.cuh` 三类文件，它们大体对应三个不同的执行位置。`.py` 运行在 Python 解释器，负责用户接口与策略：参数整理、SM 与 QP 计算、`EPHandle`、与 PyTorch 的 tensor、流和事件对接。`.hpp` 与 `.cu` 是宿主侧 C++，由 `setup.py` 编译进 `deep_ep._C`（`setup.py:100-127` 列出来源，`:207` 创建 `CUDAExtension`）：pybind 绑定、`ElasticBuffer` runtime、JIT 编译器、NCCL 与 NVSHMEM 适配都在这里，运行在 CPU，负责构造资源、校验参数、拼源码与启动内核。
+
+`.cuh` 则是另一类：它是 CUDA 头文件，本身不是编译单元，只能被 `#include` 进 `.cu` 或 `.cpp` 后参与编译。V2 把它随包分发（`setup.py:201-205` 的 `package_data`），由 JIT 生成的 `.cu` 在运行期包含它、经 nvcc 编译成 CUBIN，因此内核能按运行期配置特化，而不是在安装期定型。这批头文件多数只含在设备上编译与执行的实体（`__global__` 内核、`__device__` 函数、PTX 内联）：`__global__` 函数由 host 启动，但函数体只生成设备机器码，host 侧只提交启动请求（2.3 节的 `cudaLaunchKernelExC`、`cuLaunchKernel`）；`__device__` 函数更严格，只能被设备代码调用。但 `layout.cuh` 是反例：它的布局结构与偏移计算带 `__host__ __device__` 限定（`deep_ep/include/deep_ep/common/layout.cuh:252-311`、`:202-209`），宿主侧 `csrc/elastic/buffer.hpp:9` 也包含它来算缓冲区大小（`:586-601`）。所以「设备侧」由函数限定符和编译阶段决定，不能从 `.cuh` 后缀推出。
 
 三者构成一条单向调用链：Python 经 pybind 进入 C++ runtime；runtime 让 `*Runtime::generate` 拼出一段包含 `.cuh` 的源码；`jit::compiler` 用 nvcc 把它编译成 CUBIN；`jit::launch_kernel` 启动内核；内核在 GPU 上执行，并直接调用 NCCL 的设备侧 API。这样分层不是为了语言多样，而是三件事各自只能在对应位置完成：Python 不能直接写 CUDA 或调用 CUDA Driver API；C++ 宿主代码不能做 GPU 并行计算；CUDA 设备代码不能管理 Python 对象与资源生命周期。另一个原因是 V2 需要按运行期配置特化内核，设备代码必须以源码形式保留，安装期不能预先编译成 `.so`，这正是 `.cuh` 与 V1 的 `.cu` 分开存放的原因。
 
@@ -247,18 +294,9 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 它承载的是三类文件中的宿主侧部分，内容全部运行在 CPU：pybind 绑定、`ElasticBuffer` runtime、JIT 启动器与编译器、NCCL 与 NVSHMEM 适配。它不含 dispatch 与 combine 内核，那些内核在运行期由 `.cuh` 编译成 CUBIN，再由 `_C` 里的启动器加载执行。
 
-从调用方看，DeepEP 没有被注册成 `nn.Module`，也没有 hook 机制。这里说的 hook 指 PyTorch 注册在模块或张量上的回调（`register_forward_hook`、`register_full_backward_hook`、`tensor.register_hook` 等），在 forward 前后或梯度计算时自动触发；DeepEP 不是计算层，没有可供挂载的 forward，因此不能靠 hook 自动插入通信。上层模型的做法是显式 import、构造 buffer、在前向里调用：
+### 2.0.3 阅读顺序与调用链时机
 
-1. 构造 `ElasticBuffer`：传 `ProcessGroup`、缓冲区大小、`hidden`、`num_max_tokens_per_rank`、`num_experts`、`num_topk` 等，构造期完成 communicator、窗口、devComm 与对称内存的准备。
-2. 模型自己的 gate 算出 `topk_idx` 与 `topk_weights`，这一步 DeepEP 不参与。
-3. 调用 `buffer.dispatch(x, topk_idx, topk_weights, ...)`，得到 `recv_x`、`recv_topk_idx`、`recv_topk_weights`、`EPHandle`、`EventOverlap`（`README.md:190-199`）。
-4. 专家网络计算后调用 `buffer.combine(x, handle, topk_weights=...)` 回收并加权求和（`README.md:229-234`）。
-
-`dispatch` 的参数分三类：数据与路由（`x`、`topk_idx`、`topk_weights`）、布局控制（`num_experts`、`num_max_tokens_per_rank`、`expert_alignment`、`do_expand`）、执行控制（`num_sms`、`num_qps`、`async_with_compute_stream`、`handle`），完整签名与说明见 `elastic.py:855-923`。返回值中的 `EPHandle` 携带布局信息，combine 靠它反向寻址；它也可以作为 `handle` 传回下一次 dispatch，跳过重复的布局计算与 CPU 同步（`:906-908`）。
-
-训练与推理的调用序列不同。训练时 forward 是「路由 → dispatch → 专家 → combine」，反向时两者对调：dispatch 的反向是 combine，combine 的反向是 dispatch（`README.md:207-252`）。推理 decode 则用缓存 handle 复用上次布局、跳过 CPU 同步，序列是「dispatch（带 cached_handle）→ 专家 → combine」（`README.md:289-328`）。`tests/elastic/test_ep.py` 的 `test_dispatch_combine`（`:59`）把这些参数组合成可运行的测试，是核对调用方式最直接的入口。
-
-因此分工可以概括为：模型负责算路由、算专家、管理训练或推理的调度；DeepEP 负责按路由搬运 token，并在 combine 时按原路由回收归约。它不提供 gate，也不做专家计算。
+前面从上层视角看了调用顺序，这里转到源码：先给一条按文件展开的阅读顺序，再用一张表把调用链按「初始化期」与「调用期」拆开。
 
 如果不想从头读到尾，可以按下面六步建立框架，每一步都能独立验证：
 
@@ -271,7 +309,7 @@ V2 的申请发生在创建 devComm 时，靠结构体显式声明。构造函�
 
 这条路径与本章节序一致：2.1 → 2.2 → 2.3 → 2.4 → 2.5 → 2.6。只关心「数据怎么发出去」时，第 5、6 步是重点；只关心「资源怎么准备好」时，第 2、3 步足够。
 
-先给出全链路总览。下表以 `dispatch` 为样本列出调用链，回答「哪些步骤属于哪个时机」这一阅读主线，其中「时机」一列区分初始化期与每次调用期，这是避免把不同阶段的调用误读成连续流程的关键。`combine` 复用第 1、2 步的同一批产物，第 3 至 6 步是结构对称的另一条分支：入口换成 `ElasticBuffer.combine`、内核换成 `combine.cuh`，差异集中在 2.6 节。
+下面这张表以 `dispatch` 为样本列出调用链，回答「哪些步骤属于哪个时机」这一阅读主线，其中「时机」一列区分初始化期与每次调用期，这是避免把不同阶段的调用误读成连续流程的关键。`combine` 复用第 1、2 步的同一批产物，第 3 至 6 步是结构对称的另一条分支：入口换成 `ElasticBuffer.combine`、内核换成 `combine.cuh`，差异集中在 2.6 节。
 
 | 步骤 | 时机 | 入口 | 产物 |
 |------|------|------|------|
