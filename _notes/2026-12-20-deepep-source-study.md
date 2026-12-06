@@ -572,7 +572,15 @@ static void __instantiate_kernel() {{
 
 第 1 阶段产生「量」，第 2 阶段把「量」变成「位置」，第 3 阶段按「位置」搬运，收尾阶段保证搬运已完成。另外只有 SM 0 的 notify warps 继续执行等待、对齐、前缀和与写 Host workspace，其他 SM 的 notify warps 在 `:79-115` 的规约后即结束，`kNumNotifyWarps = 4` 定义在 `dispatch.hpp:130`。
 
-这里有两处容易误解。其一，两组 warp 是**并行**的，不是先后阶段：notify warps 与 dispatch warps 在同一内核里各自循环，唯一的共同同步点是内核入口的 `gpu_barrier`（`:74-76`，tag 为 `kDispatchTag0`），之后互不等待；dispatch warp 也会自己读 `topk_idx`（`:318-320`），因为搬运时必须知道当前 token 的目标，notify 的统计结果并不是它的输入。其二，计数的用途在接收端而非发送端：dispatch warp 分配 slot 用的是 workspace 中按目标 rank 索引的原子计数器（`:344-345`），只需保证「同一目标 rank 的 slot 不重复」；而接收缓冲区要按 rank 与 expert 分段，段大小必须由全体发送方的发送量汇总得到，所以计数只能由 notify warps 跨 block、跨 rank 汇总（`:110-178`），再用前缀和变成偏移（`:232-257`）。
+这里有两处容易误解。其一，两组 warp 是**并行**的，不是先后阶段：notify warps 与 dispatch warps 在同一内核里各自循环，唯一的共同同步点是内核入口的 `gpu_barrier`（`:74-76`，tag 为 `kDispatchTag0`），之后互不等待；dispatch warp 也会自己读 `topk_idx`（`:318-320`），因为搬运时必须知道当前 token 的目标，notify 的统计结果并不是它的输入。其二，计数的用途在接收端而非发送端：dispatch warp 分配 slot 用的是 workspace 中按目标 rank 索引的原子计数器（`:344-345`），只需保证「同一目标 rank 的 slot 不重复」；而接收端每段实际用了多少槽位、输出张量按 expert 分组时各段起止在哪，必须由全体发送方的发送量汇总得到，所以计数只能由 notify warps 跨 block、跨 rank 汇总（`:110-178`），再用前缀和变成偏移（`:232-257`）。
+
+这里先把 slot 交代清楚，后文的搬运、copy epilogue、`EPHandle` 与 combine 都会用到它。接收缓冲区是一块按源 rank 分段的定长数组，不是按到达顺序追加的队列：`layout::BufferLayout`（`deep_ep/include/deep_ep/common/layout.cuh:252-311`）把它分为 `num_ranks` 段，每段对应一个源 rank，段内是 `num_max_tokens_per_rank` 个等长槽位，槽位字节数由 `TokenLayout` 决定，hidden、SF、top-k 索引与权重、源元数据都随槽位存放（`layout.cuh:202-209` 的 `get_num_bytes`）。所以「某源 rank 发来的 token」在接收端的地址由两项固定偏移相加得到：段偏移来自 `get_rank_buffer`（`layout.cuh:289-293`，步长为「段内槽位数 × 单槽字节数」），段内偏移来自 `get_token_buffer`（`layout.cuh:306-311`，步长为一个槽位的字节数）。段容量够用的依据在 Host 侧断言 `num_tokens <= num_max_tokens_per_rank`（`csrc/elastic/buffer.hpp:756`）：一个源 rank 最多发这么多 token，恰好填满自己那一段。
+
+槽位号在搬运前由发送方分配（`dispatch.cuh:336-351`）：先用 `ptx::deduplicate` 去掉「同一 token 的多个 top-k 选择落在同一 rank」造成的重复，再对 `workspace_layout.get_scaleup_atomic_sender_counter() + 目标 rank` 做一次 `atomicAdd`（`:344-345`），返回值即段内槽位号。计数器按目标 rank 分格（`layout.cuh:111-114`），不同目标 rank 的分配互不影响；段内只要号不重复就不会互相覆盖，取号覆盖 `0..该源 rank 的 token 数-1` 是「每个 token 恰好取一次号」的自然结果，不需要额外维护。非缓存模式下收尾处的 `:405-408` 把计数器清零，下一轮重新从 0 开始。
+
+写回 `dst_buffer_slot_idx` 的值不是段内槽位号，而是「发送方 rank × 段长 + 段内槽位」（`:346-349`），读回时再减去同一个乘积还原（`:341-342`）。这样单个整数同时表达了「落在哪一段」与「段内第几个」，因为接收端地址正是这两部分之和。缓存 handle 场景下这个编码被直接复用：`if constexpr (kReuseSlotIndices)` 分支（`:338-342`）跳过原子分配、沿用上一轮的槽号，既省掉一次原子操作，也让两轮把同一 token 放在同一位置——原子计数按到达顺序发号，本身不保证可重复。
+
+要区分两点：槽位号只保证位置不重叠，不保证顺序稳定。非缓存模式下接收端的 token 顺序就是原子到达顺序，而 copy epilogue 是按「先段、再段内槽位」遍历的（`dispatch_copy_epilogue.cuh:68-81`），两者不一致，所以 `deterministic_sort`（2.6 节）要以 `recv_src_metadata` 第一列的源 token 编号为键重排输出与元数据（`elastic.py:122-133`、`:149-154`）；缓存模式下位置已由上一轮固定，展开模式的 copy epilogue 直接从 `recv_src_metadata` 的第 `2 + lane` 列读出目标位置（`dispatch_copy_epilogue.cuh:117-119`），非展开模式的目标位置则仍是接收序号 `i`（`:116`）。
 
 **第 1 阶段：运行时动态计数**（`dispatch.cuh:79-115`）。参与统计的是 1.2 节定义的 notify warps，即 `dispatch.cuh:79` 判断为 `warp_idx < kNumNotifyWarps` 的那四个 warp。它们逐 token 读 `topk_idx`，用共享内存原子加统计「每个 expert 收到几个 token」和「每个 rank 收到几个 token」，后者对同一 token 的多个专家做去重。下面这段代码要重点看 `:98-99` 的 lane 分工、`:101` 的专家计数与 `:105-106` 的去重计数。
 
@@ -706,9 +714,9 @@ QP 的分配由 `comm::get_qp_mode`（`deep_ep/include/deep_ep/common/comm.cuh:5
 | 字段 | 含义 | combine 中的用途 |
 |------|------|-----------------|
 | `topk_idx` | dispatch 时的 top-k 专家索引副本 | 确定每个 token 要送回哪些源 rank |
-| `recv_src_metadata` | 源 token 索引与缓冲区 slot 索引 | 定位数据应写回的位置 |
+| `recv_src_metadata` | 源 token 全局编号与缓冲区槽位编号（每 token 占 `2 + kNumTopk` 个 int） | 定位数据应写回的位置 |
 | `psum_num_recv_tokens_per_scaleup_rank` | 各 scaleup rank 接收量的前缀和 | 确定接收区有效长度 |
-| `dst_buffer_slot_idx` | dispatch 分配的目标 slot | 复用布局，跳过重新计数 |
+| `dst_buffer_slot_idx` | dispatch 分配的目标槽位号，值为「源 rank 段 × 段长 + 段内槽位」 | 复用布局，跳过原子分配与重新计数 |
 | `num_sms` | dispatch 使用的 SM 数 | combine 默认复用（`elastic.py:1086`） |
 | `token_metadata_at_forward` / `channel_linked_list` | hybrid 模式的转发元数据 | 跨机路径的通道组织 |
 
