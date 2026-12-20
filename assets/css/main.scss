@@ -2432,6 +2432,13 @@ a {
     margin-bottom: var(--space-sm);
     font-size: 1.15rem;
   }
+
+  h4 {
+    margin-top: var(--space-md);
+    margin-bottom: var(--space-xs);
+    font-size: 1.05rem;
+    color: var(--color-text);
+  }
 }
 
 @keyframes qaAnswerReveal {
