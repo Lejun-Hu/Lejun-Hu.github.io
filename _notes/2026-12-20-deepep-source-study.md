@@ -1,7 +1,7 @@
 ---
 title: "【未完成】DeepEP 源码学习笔记"
 permalink: /notes/deepep-source-study/
-date: 2026-12-20
+date: 2026-12-30
 category: "集合通信"
 tags: ["DeepEP", "MoE", "Expert Parallel", "NCCL", "GIN", "对称内存", "NVSHMEM", "源码分析"]
 description: "DeepEP 源码学习笔记（初稿）：从 MoE 的通信特征出发，沿 Python 入口、C++ runtime、JIT 编译到 GPU 内核逐级拆解调用链，说明 DeepEP 如何复用 NCCL 的通信器、对称内存与 GIN 后端完成不规则 all-to-all。"
