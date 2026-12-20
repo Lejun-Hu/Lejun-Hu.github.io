@@ -71,6 +71,9 @@ collections:
   notes:
     output: true          # 生成独立的 HTML 页面
     permalink: /notes/:name/  # 默认基于文件名生成 URL
+  qa:
+    output: true          # 面试难题集：每题生成独立页面
+    permalink: /qa/:name/
 
 # 默认 Front Matter（为所有文件设置默认值）
 defaults:
@@ -86,3 +89,9 @@ defaults:
       type: "notes"   # 仅笔记类型
     values:
       layout: "note"  # 笔记默认使用 note 布局
+  -
+    scope:
+      path: ""        # 应用到所有文件
+      type: "qa"      # 仅面试难题集合
+    values:
+      layout: "qa"    # 题目页默认使用 qa 布局（题目 + 可折叠答案）

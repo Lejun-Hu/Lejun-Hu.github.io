@@ -1,0 +1,171 @@
+---
+# 面试难题详情页布局：题干常驻显示，参考答案放在可折叠面板中
+---
+
+{% assign qa_list = site.qa | sort: "date" %}
+{% assign q_num = 0 %}
+{% assign prev_q = nil %}
+{% assign next_q = nil %}
+{% assign found_current = false %}
+{% for item in qa_list %}
+  {% if item.url == page.url %}
+    {% assign q_num = forloop.index %}
+    {% assign found_current = true %}
+  {% elsif found_current == false %}
+    {% assign prev_q = item %}
+  {% elsif next_q == nil %}
+    {% assign next_q = item %}
+  {% endif %}
+{% endfor %}
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+  {% include head.html %}
+
+  <body>
+    <div class="page-wrapper">
+
+      {% include header.html %}
+
+      <main class="main-content" role="main">
+        <!-- 题目区 -->
+        <section class="qa-question-hero">
+          <div class="container qa-question-container">
+            <nav class="qa-breadcrumb" aria-label="面包屑导航">
+              <a href="{{ '/notes/' | relative_url }}">学习笔记</a>
+              <span class="qa-breadcrumb-sep" aria-hidden="true">/</span>
+              <a href="{{ '/qa/' | relative_url }}">面试难题集</a>
+              <span class="qa-breadcrumb-sep" aria-hidden="true">/</span>
+              <span class="qa-breadcrumb-current">Q{% if q_num < 10 %}0{% endif %}{{ q_num }}</span>
+            </nav>
+
+            <div class="qa-question-card">
+              <div class="qa-mark qa-mark-q" aria-hidden="true">Q</div>
+              <div class="qa-question-main">
+                <div class="qa-question-meta">
+                  {% if page.category %}
+                  <span class="qa-category">{{ page.category }}</span>
+                  {% endif %}
+                  {% if page.date %}
+                  <span class="qa-date">{{ page.date | date: "%Y-%m-%d" }}</span>
+                  {% endif %}
+                </div>
+
+                <h1 class="qa-question-title">{{ page.title | escape }}</h1>
+
+                {% if page.description %}
+                <p class="qa-question-desc">{{ page.description }}</p>
+                {% endif %}
+
+                {% if page.tags %}
+                <div class="qa-question-tags">
+                  {% for tag in page.tags %}
+                  <span class="tag">{{ tag }}</span>
+                  {% endfor %}
+                </div>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 解答区：默认折叠，点击后展开 -->
+        <section class="section qa-answer-section">
+          <div class="container qa-question-container">
+            <details class="qa-answer" id="qa-answer">
+              <summary class="qa-answer-summary">
+                <span class="qa-mark qa-mark-a" aria-hidden="true">A</span>
+                <span class="qa-summary-text">
+                  <span class="qa-summary-title">参考答案</span>
+                  <span class="qa-summary-sub">
+                    <span class="qa-summary-closed">先独立思考，再点击展开</span>
+                    <span class="qa-summary-open">点击收起解答</span>
+                  </span>
+                </span>
+                <span class="qa-summary-chevron" aria-hidden="true"></span>
+              </summary>
+              <div class="qa-answer-body note-content">
+                {{ content }}
+              </div>
+            </details>
+
+            {% if prev_q or next_q %}
+            <nav class="qa-question-nav" aria-label="题目导航">
+              {% if prev_q %}
+              <a class="qa-nav-link prev" href="{{ prev_q.url | relative_url }}">
+                <span class="qa-nav-label">← 上一题</span>
+                <span class="qa-nav-title">{{ prev_q.title | escape }}</span>
+              </a>
+              {% else %}
+              <span></span>
+              {% endif %}
+
+              {% if next_q %}
+              <a class="qa-nav-link next" href="{{ next_q.url | relative_url }}">
+                <span class="qa-nav-label">下一题 →</span>
+                <span class="qa-nav-title">{{ next_q.title | escape }}</span>
+              </a>
+              {% else %}
+              <span></span>
+              {% endif %}
+            </nav>
+            {% endif %}
+
+            <div class="qa-back-row">
+              <a href="{{ '/qa/' | relative_url }}" class="btn btn-secondary">
+                ← 返回面试难题集
+              </a>
+              <a href="{{ '/notes/' | relative_url }}" class="btn btn-secondary">
+                学习笔记
+              </a>
+            </div>
+
+            <div class="note-disclaimer">
+              <div class="note-disclaimer-icon">💡</div>
+              <div class="note-disclaimer-content">
+                <p>解答来自作者面试后的整理与源码核对，以学习交流为目的分享。如发现描述有误或存在更完整的回答，欢迎通过 <a href="mailto:{{ site.author.email }}">邮件</a> 联系指正。</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {% include footer.html %}
+
+    </div>
+
+    <script src="{{ '/assets/js/main.js' | relative_url }}"></script>
+
+    <!-- Prism 客户端语法高亮增强（与笔记详情页保持一致） -->
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-core.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-clike.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-c.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-cpp.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-python.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-bash.min.js"></script>
+    <script>
+      (function () {
+        if (typeof Prism === 'undefined') return;
+        var required = ['c', 'cpp', 'python', 'bash'];
+        for (var i = 0; i < required.length; i++) {
+          if (!Prism.languages[required[i]]) return;
+        }
+        ['cpp', 'c'].forEach(function (lang) {
+          Prism.languages.insertBefore(lang, 'function', {
+            'local-api': /\b(?:nccl|nvshmem|cuda|cuMem|nvml|ibv|torch)[A-Za-z0-9_]*\b/
+          });
+          Prism.languages.insertBefore(lang, 'operator', {
+            'member': { pattern: /(->|\.)[a-zA-Z_]\w*/, lookbehind: true, alias: 'property' }
+          });
+        });
+        document.querySelectorAll('pre code[class*="language-"]').forEach(function (el) {
+          var m = /language-([\w-]+)/.exec(el.className);
+          var lang = m && m[1].toLowerCase();
+          if (!lang || !Prism.languages[lang]) return;
+          Prism.highlightElement(el);
+        });
+      })();
+    </script>
+  </body>
+</html>

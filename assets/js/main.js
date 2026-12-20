@@ -333,3 +333,80 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 })();
+
+// ============================================
+// 面试难题集：分类筛选与关键词搜索
+// ============================================
+
+document.addEventListener('DOMContentLoaded', () => {
+  const list = document.getElementById('qa-list');
+  if (!list) return;
+
+  const items = Array.from(list.querySelectorAll('.qa-item'));
+  const chipsContainer = document.getElementById('qa-filter-chips');
+  const searchInput = document.getElementById('qa-search');
+  const emptyState = document.getElementById('qa-empty');
+
+  let activeCategory = 'all';
+  let keyword = '';
+
+  // 根据卡片上的 data-category 动态生成分类筛选按钮
+  if (chipsContainer) {
+    const categories = [];
+    items.forEach(item => {
+      const category = item.dataset.category;
+      if (category && !categories.includes(category)) {
+        categories.push(category);
+      }
+    });
+
+    categories.forEach(category => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qa-chip';
+      btn.dataset.filter = category;
+      btn.textContent = category;
+      chipsContainer.appendChild(btn);
+    });
+
+    chipsContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.qa-chip');
+      if (!btn) return;
+
+      activeCategory = btn.dataset.filter;
+      chipsContainer.querySelectorAll('.qa-chip').forEach(chip => {
+        chip.classList.toggle('active', chip === btn);
+      });
+      applyFilter();
+    });
+  }
+
+  function applyFilter() {
+    let visibleCount = 0;
+
+    items.forEach(item => {
+      const matchCategory = activeCategory === 'all' || item.dataset.category === activeCategory;
+      const haystack = [
+        item.dataset.title || '',
+        item.dataset.tags || '',
+        item.dataset.desc || ''
+      ].join(' ').toLowerCase();
+      const matchKeyword = !keyword || haystack.includes(keyword);
+
+      const show = matchCategory && matchKeyword;
+      item.hidden = !show;
+      if (show) visibleCount++;
+    });
+
+    if (emptyState) {
+      emptyState.hidden = visibleCount !== 0;
+    }
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      keyword = searchInput.value.trim().toLowerCase();
+      applyFilter();
+    });
+  }
+});

@@ -1,0 +1,108 @@
+---
+layout: default
+title: 面试难题集
+description: 收录面试中遇到的难题与系统解答，每题先给出问题，参考答案折叠在下方
+permalink: /qa/
+---
+
+{% assign qa_list = site.qa | sort: "date" | reverse %}
+{% assign qa_count = qa_list | size %}
+
+<!-- ===== 面试难题集首页 ===== -->
+<section class="section qa-hero">
+  <div class="container qa-container">
+    <nav class="qa-breadcrumb" aria-label="面包屑导航">
+      <a href="{{ '/notes/' | relative_url }}">学习笔记</a>
+      <span class="qa-breadcrumb-sep" aria-hidden="true">/</span>
+      <span class="qa-breadcrumb-current">面试难题集</span>
+    </nav>
+
+    <div class="qa-hero-main">
+      <div class="qa-hero-badge" aria-hidden="true">Q&amp;A</div>
+      <div class="qa-hero-text">
+        <h1 class="qa-hero-title">面试难题集</h1>
+        <p class="qa-hero-desc">
+          这里收录我在面试过程中遇到的、觉得值得反复琢磨的问题。每道题单独成页：页面先给出问题，把参考解答折叠在下方，方便先自己作答，再展开对照。
+        </p>
+      </div>
+    </div>
+
+    <div class="qa-stats">
+      <div class="qa-stat">
+        <span class="qa-stat-num">{{ qa_count }}</span>
+        <span class="qa-stat-label">收录题目</span>
+      </div>
+      {% if qa_count > 0 %}
+      <div class="qa-stat">
+        <span class="qa-stat-num">{{ qa_list.first.date | date: "%Y-%m-%d" }}</span>
+        <span class="qa-stat-label">最近更新</span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<!-- ===== 题目列表 ===== -->
+<section class="section section-alt qa-list-section">
+  <div class="container qa-container">
+    {% if qa_count > 0 %}
+    <div class="qa-toolbar">
+      <input
+        type="search"
+        id="qa-search"
+        class="qa-search-input"
+        placeholder="搜索题目、标签或关键词…"
+        aria-label="搜索题目"
+        autocomplete="off">
+      <div class="qa-filter-chips" id="qa-filter-chips" role="group" aria-label="按分类筛选题目">
+        <button type="button" class="qa-chip active" data-filter="all">全部</button>
+      </div>
+    </div>
+
+    <div class="qa-list" id="qa-list">
+      {% for item in qa_list %}
+      <article
+        class="qa-item"
+        data-category="{{ item.category | escape }}"
+        data-title="{{ item.title | escape }}"
+        data-tags="{{ item.tags | join: ' ' | escape }}"
+        data-desc="{{ item.description | strip_html | escape }}">
+        <a class="qa-item-link" href="{{ item.url | relative_url }}">
+          <span class="qa-item-num" aria-hidden="true">Q{% if forloop.rindex < 10 %}0{% endif %}{{ forloop.rindex }}</span>
+          <span class="qa-item-main">
+            <span class="qa-item-meta">
+              {% if item.category %}
+              <span class="qa-category">{{ item.category }}</span>
+              {% endif %}
+              {% if item.date %}
+              <span class="qa-date">{{ item.date | date: "%Y-%m-%d" }}</span>
+              {% endif %}
+            </span>
+            <span class="qa-item-title">{{ item.title | escape }}</span>
+            {% if item.description %}
+            <span class="qa-item-desc">{{ item.description }}</span>
+            {% endif %}
+            {% if item.tags %}
+            <span class="qa-item-tags">
+              {% for tag in item.tags %}
+              <span class="tag">{{ tag }}</span>
+              {% endfor %}
+            </span>
+            {% endif %}
+          </span>
+          <span class="qa-item-arrow" aria-hidden="true">→</span>
+        </a>
+      </article>
+      {% endfor %}
+    </div>
+
+    <div class="qa-empty" id="qa-empty" hidden>
+      没有找到匹配的题目，换个关键词或分类试试。
+    </div>
+    {% else %}
+    <div class="qa-empty">
+      题库还在整理中，敬请期待。
+    </div>
+    {% endif %}
+  </div>
+</section>
