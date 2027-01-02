@@ -3,11 +3,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" id="meta-theme-color" content="#080a0f">
 
-  <!-- 主题与色调防闪烁脚本：在页面渲染前同步应用深浅色、色调方案及移动端状态栏背景色 -->
+  <!-- 主题与色调防闪烁脚本：首次访问固定黑夜模式并在「科技风 / 暮玫松」中随机选定后写入缓存 -->
   <script>
     (function() {
-      const theme = localStorage.getItem('theme') || 'dark';
-      const palette = localStorage.getItem('palette') || 'tech';
+      const validPalettes = ['tech', 'morandi', 'amber', 'forest', 'rose'];
+      const firstVisitPool = ['tech', 'rose'];
+      let savedTheme = null;
+      let savedPalette = null;
+
+      try {
+        savedTheme = localStorage.getItem('theme');
+        savedPalette = localStorage.getItem('palette');
+      } catch (e) {}
+
+      const theme = (savedTheme === 'light' || savedTheme === 'dark') ? savedTheme : 'dark';
+      let palette = validPalettes.includes(savedPalette) ? savedPalette : null;
+      if (!palette) {
+        palette = firstVisitPool[Math.floor(Math.random() * firstVisitPool.length)];
+        try {
+          localStorage.setItem('palette', palette);
+          if (!savedTheme) localStorage.setItem('theme', theme);
+        } catch (e) {}
+      }
+
       document.documentElement.setAttribute('data-theme', theme);
       document.documentElement.setAttribute('data-palette', palette);
 

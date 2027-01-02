@@ -43,7 +43,9 @@ function toggleTheme() {
   const newTheme = currentTheme === 'light' ? 'dark' : 'light';
 
   html.setAttribute('data-theme', newTheme);
-  localStorage.setItem('theme', newTheme);
+  try {
+    localStorage.setItem('theme', newTheme);
+  } catch (e) {}
   syncThemeColorMeta();
 }
 
@@ -56,10 +58,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const options = Array.from(menu.querySelectorAll('.palette-option'));
 
-  function applyPalette(palette) {
+  function applyPalette(palette, persist = true) {
     const valid = ['tech', 'morandi', 'amber', 'forest', 'rose'].includes(palette) ? palette : 'tech';
     document.documentElement.setAttribute('data-palette', valid);
-    localStorage.setItem('palette', valid);
+    if (persist) {
+      try {
+        localStorage.setItem('palette', valid);
+      } catch (e) {}
+    }
     syncThemeColorMeta();
 
     options.forEach(opt => {
@@ -77,8 +83,14 @@ document.addEventListener('DOMContentLoaded', () => {
     trigger.setAttribute('aria-expanded', String(willOpen));
   }
 
-  // 初始化同步高亮状态
-  applyPalette(localStorage.getItem('palette') || 'tech');
+  // 初始化同步高亮状态（优先读取首屏防闪烁脚本已选定的 data-palette）
+  let initialPalette = document.documentElement.getAttribute('data-palette');
+  if (!initialPalette) {
+    try {
+      initialPalette = localStorage.getItem('palette');
+    } catch (e) {}
+  }
+  applyPalette(initialPalette || 'tech', false);
 
   trigger.addEventListener('click', togglePaletteMenu);
 
