@@ -1,9 +1,11 @@
 <head>
-  <!-- 主题防闪烁脚本：在页面渲染前读取并应用主题，默认深色 -->
+  <!-- 主题与色调防闪烁脚本：在页面渲染前同步应用深浅色与色调方案 -->
   <script>
     (function() {
       const theme = localStorage.getItem('theme') || 'dark';
+      const palette = localStorage.getItem('palette') || 'tech';
       document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('data-palette', palette);
     })();
   </script>
 

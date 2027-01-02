@@ -11,6 +11,62 @@ function toggleTheme() {
   localStorage.setItem('theme', newTheme);
 }
 
+// 色调主题切换器（科技风 / 莫兰迪 / 暖书房，跨页面持久化）
+document.addEventListener('DOMContentLoaded', () => {
+  const picker = document.getElementById('palette-picker');
+  const trigger = document.getElementById('palette-trigger');
+  const menu = document.getElementById('palette-menu');
+  if (!picker || !trigger || !menu) return;
+
+  const options = Array.from(menu.querySelectorAll('.palette-option'));
+
+  function applyPalette(palette) {
+    const valid = ['tech', 'morandi', 'amber'].includes(palette) ? palette : 'tech';
+    document.documentElement.setAttribute('data-palette', valid);
+    localStorage.setItem('palette', valid);
+
+    options.forEach(opt => {
+      const isCurrent = opt.dataset.palette === valid;
+      opt.classList.toggle('active', isCurrent);
+      opt.setAttribute('aria-checked', String(isCurrent));
+    });
+  }
+
+  function closeMenu() {
+    menu.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+  }
+
+  function togglePaletteMenu(e) {
+    e.stopPropagation();
+    const willOpen = menu.hidden;
+    menu.hidden = !willOpen;
+    trigger.setAttribute('aria-expanded', String(willOpen));
+  }
+
+  // 初始化同步高亮状态
+  applyPalette(localStorage.getItem('palette') || 'tech');
+
+  trigger.addEventListener('click', togglePaletteMenu);
+
+  options.forEach(opt => {
+    opt.addEventListener('click', () => {
+      applyPalette(opt.dataset.palette);
+      closeMenu();
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!picker.contains(e.target)) {
+      closeMenu();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenu();
+  });
+});
+
 function toggleMenu() {
   const nav = document.getElementById('nav-links');
   const toggle = document.querySelector('.menu-toggle');

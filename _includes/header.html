@@ -19,6 +19,55 @@
         <a href="{{ '/' | relative_url }}#contact" class="nav-link">联系</a>
       </div>
 
+      <!-- 色调主题选择下拉菜单（科技风 / 莫兰迪 / 暖书房） -->
+      <div class="palette-picker" id="palette-picker">
+        <button
+          type="button"
+          class="palette-trigger"
+          id="palette-trigger"
+          aria-label="切换页面色调方案"
+          aria-haspopup="true"
+          aria-expanded="false"
+          title="切换色调主题">
+          <span class="palette-trigger-dot" aria-hidden="true"></span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+            <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+            <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+            <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+          </svg>
+        </button>
+
+        <div class="palette-menu" id="palette-menu" role="menu" aria-label="色调主题列表" hidden>
+          <div class="palette-menu-title">色调主题</div>
+          <button type="button" class="palette-option active" role="menuitemradio" aria-checked="true" data-palette="tech">
+            <span class="palette-swatch swatch-tech" aria-hidden="true"></span>
+            <span class="palette-option-text">
+              <span class="palette-option-name">科技风</span>
+              <span class="palette-option-desc">深邃冷黑 · 冰蓝微光</span>
+            </span>
+            <span class="palette-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="palette-option" role="menuitemradio" aria-checked="false" data-palette="morandi">
+            <span class="palette-swatch swatch-morandi" aria-hidden="true"></span>
+            <span class="palette-option-text">
+              <span class="palette-option-name">莫兰迪</span>
+              <span class="palette-option-desc">静谧雾蓝 · 简约灰调</span>
+            </span>
+            <span class="palette-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="palette-option" role="menuitemradio" aria-checked="false" data-palette="amber">
+            <span class="palette-swatch swatch-amber" aria-hidden="true"></span>
+            <span class="palette-option-text">
+              <span class="palette-option-name">暖书房</span>
+              <span class="palette-option-desc">温润曜石 · 护眼琥珀</span>
+            </span>
+            <span class="palette-check" aria-hidden="true">✓</span>
+          </button>
+        </div>
+      </div>
+
       <!-- 主题切换按钮（线性 SVG 图标） -->
       <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深浅色主题" onclick="toggleTheme()">
         <svg class="theme-icon-light" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
