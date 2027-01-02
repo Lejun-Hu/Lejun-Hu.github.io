@@ -410,3 +410,116 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 });
+
+// ============================================
+// 技术视频：分类筛选、标签筛选与关键词搜索
+// ============================================
+
+document.addEventListener('DOMContentLoaded', () => {
+  const list = document.getElementById('video-list');
+  if (!list) return;
+
+  const cards = Array.from(list.querySelectorAll('.video-card'));
+  const chipsContainer = document.getElementById('video-filter-chips');
+  const searchInput = document.getElementById('video-search');
+  const emptyState = document.getElementById('video-empty');
+  const tagResetBtn = document.getElementById('video-tag-reset');
+  const activeTagLabel = document.getElementById('video-active-tag-label');
+
+  let activeCategory = 'all';
+  let activeTag = '';
+  let keyword = '';
+
+  // 根据卡片上的 data-category 动态生成分类筛选按钮
+  if (chipsContainer) {
+    const categories = [];
+    cards.forEach(card => {
+      const category = card.dataset.category;
+      if (category && !categories.includes(category)) {
+        categories.push(category);
+      }
+    });
+
+    categories.forEach(category => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'video-chip';
+      btn.dataset.filter = category;
+      btn.textContent = category;
+      chipsContainer.appendChild(btn);
+    });
+
+    chipsContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.video-chip');
+      if (!btn) return;
+
+      activeCategory = btn.dataset.filter;
+      chipsContainer.querySelectorAll('.video-chip').forEach(chip => {
+        chip.classList.toggle('active', chip === btn);
+      });
+      applyFilter();
+    });
+  }
+
+  // 点击卡片上的标签进行快速筛选（再次点击取消）
+  list.addEventListener('click', (e) => {
+    const tagBtn = e.target.closest('.video-tag-btn');
+    if (!tagBtn) return;
+
+    const clickedTag = tagBtn.dataset.tag || '';
+    activeTag = activeTag === clickedTag ? '' : clickedTag;
+    syncTagUI();
+    applyFilter();
+  });
+
+  if (tagResetBtn) {
+    tagResetBtn.addEventListener('click', () => {
+      activeTag = '';
+      syncTagUI();
+      applyFilter();
+    });
+  }
+
+  function syncTagUI() {
+    list.querySelectorAll('.video-tag-btn').forEach(btn => {
+      btn.classList.toggle('active', Boolean(activeTag) && btn.dataset.tag === activeTag);
+    });
+    if (tagResetBtn && activeTagLabel) {
+      tagResetBtn.hidden = !activeTag;
+      activeTagLabel.textContent = activeTag;
+    }
+  }
+
+  function applyFilter() {
+    let visibleCount = 0;
+
+    cards.forEach(card => {
+      const matchCategory = activeCategory === 'all' || card.dataset.category === activeCategory;
+      const cardTags = (card.dataset.tags || '').split(',').map(t => t.trim()).filter(Boolean);
+      const matchTag = !activeTag || cardTags.includes(activeTag);
+      const haystack = [
+        card.dataset.title || '',
+        card.dataset.platform || '',
+        card.dataset.category || '',
+        card.dataset.tags || '',
+        card.dataset.brief || ''
+      ].join(' ').toLowerCase();
+      const matchKeyword = !keyword || haystack.includes(keyword);
+
+      const show = matchCategory && matchTag && matchKeyword;
+      card.hidden = !show;
+      if (show) visibleCount++;
+    });
+
+    if (emptyState) {
+      emptyState.hidden = visibleCount !== 0;
+    }
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      keyword = searchInput.value.trim().toLowerCase();
+      applyFilter();
+    });
+  }
+});

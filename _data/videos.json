@@ -1,0 +1,25 @@
+{
+  "title": "技术视频",
+  "description": "记录我在其他平台发布的 AI 辅助制作技术解读视频，用更直观的动态图解梳理 AI Infra、高速互联与底层架构核心原理。每条视频均附简要讲解与原平台观看链接。",
+  "items": [
+    {
+      "id": "sue-interconnect-intro",
+      "title": "快速了解什么是 SUE 互联网络",
+      "platform": "Bilibili",
+      "url": "https://www.bilibili.com/video/BV1v12jzzE8B/",
+      "date": "2027-01-02",
+      "category": "AI 集群通信",
+      "tags": ["SUE", "Scale-up", "以太网", "GPU互联", "Broadcom"],
+      "brief": "快速拆解博通主导的 SUE（Scale-Up Ethernet，纵向扩展以太网）开放互联框架：解释大模型超节点为什么希望打破封闭协议绑定、传统以太网如何通过精简帧头、链路层重传（LLR）与基于信用的流控（CBFC）下探至百纳秒级 Scale-up 域，以及它与 NVLink、UALink 的定位差异。",
+      "highlights": [
+        "Scale-up 超节点互联瓶颈与以太网向上渗透的工程背景",
+        "SUE 核心技术改造：低延迟直通转发、LLR 链路层重传与 CBFC 无损流控",
+        "SUE 与 NVLink / UALink 在开放生态与商业落地节奏上的对比"
+      ],
+      "related_note": {
+        "title": "GPU卡间互联协议深度调研：NVLink/NVSwitch及其替代方案全景分析",
+        "url": "/notes/GPU_Interconnect_Research/"
+      }
+    }
+  ]
+}

@@ -1,0 +1,154 @@
+---
+layout: default
+title: 技术视频
+description: 收录个人在其他平台发布的 AI Infra 与底层技术解读视频，附内容概要、标签分类与原平台观看链接
+permalink: /videos/
+---
+
+{% assign video_data = site.data.videos %}
+{% assign video_list = video_data.items | sort: "date" | reverse %}
+{% assign video_count = video_list | size %}
+{% assign platforms = video_list | map: "platform" | uniq %}
+
+<!-- ===== 技术视频页头部 ===== -->
+<section class="section video-hero">
+  <div class="container video-container">
+    <nav class="video-breadcrumb" aria-label="面包屑导航">
+      <a href="{{ '/' | relative_url }}">首页</a>
+      <span class="video-breadcrumb-sep" aria-hidden="true">/</span>
+      <span class="video-breadcrumb-current">{{ video_data.title | default: "技术视频" }}</span>
+    </nav>
+
+    <div class="video-hero-main">
+      <div class="video-hero-badge" aria-hidden="true">▶</div>
+      <div class="video-hero-text">
+        <h1 class="video-hero-title">{{ video_data.title | default: "技术视频" }}</h1>
+        <p class="video-hero-desc">
+          {{ video_data.description | default: "收录个人在其他平台发布的技术解读视频，附核心内容概要与原平台观看链接。" }}
+        </p>
+      </div>
+    </div>
+
+    <div class="video-stats">
+      <div class="video-stat">
+        <span class="video-stat-num">{{ video_count }}</span>
+        <span class="video-stat-label">收录视频</span>
+      </div>
+      <div class="video-stat">
+        <span class="video-stat-num">{{ platforms | size }}</span>
+        <span class="video-stat-label">发布平台</span>
+      </div>
+      {% if video_count > 0 and video_list.first.date %}
+      <div class="video-stat">
+        <span class="video-stat-num">{{ video_list.first.date }}</span>
+        <span class="video-stat-label">最近更新</span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<!-- ===== 视频列表与筛选 ===== -->
+<section class="section section-alt video-list-section">
+  <div class="container video-container">
+    {% if video_count > 0 %}
+    <div class="video-toolbar">
+      <input
+        type="search"
+        id="video-search"
+        class="video-search-input"
+        placeholder="搜索视频标题、简介、平台或标签…"
+        aria-label="搜索技术视频"
+        autocomplete="off">
+
+      <div class="video-filter-row">
+        <div class="video-filter-chips" id="video-filter-chips" role="group" aria-label="按分类筛选视频">
+          <button type="button" class="video-chip active" data-filter="all">全部</button>
+        </div>
+        <button type="button" class="video-tag-reset" id="video-tag-reset" hidden>
+          清除标签：<span id="video-active-tag-label"></span> ×
+        </button>
+      </div>
+    </div>
+
+    <div class="video-list" id="video-list">
+      {% for video in video_list %}
+      {% assign platform_slug = video.platform | default: "other" | downcase %}
+      <article
+        class="video-card"
+        data-category="{{ video.category | escape }}"
+        data-platform="{{ video.platform | escape }}"
+        data-title="{{ video.title | escape }}"
+        data-tags="{{ video.tags | join: ',' | escape }}"
+        data-brief="{{ video.brief | strip_html | escape }} {{ video.highlights | join: ' ' | escape }}">
+
+        <div class="video-card-header">
+          <span class="video-card-num" aria-hidden="true">V{% if forloop.rindex < 10 %}0{% endif %}{{ forloop.rindex }}</span>
+          <div class="video-card-meta">
+            {% if video.platform %}
+            <span class="video-platform video-platform-{{ platform_slug }}">{{ video.platform }}</span>
+            {% endif %}
+            {% if video.category %}
+            <span class="video-category">{{ video.category }}</span>
+            {% endif %}
+            {% if video.date %}
+            <span class="video-date">{{ video.date }}</span>
+            {% endif %}
+            {% if video.duration %}
+            <span class="video-duration">时长 {{ video.duration }}</span>
+            {% endif %}
+          </div>
+        </div>
+
+        <h2 class="video-card-title">
+          <a href="{{ video.url }}" target="_blank" rel="noopener noreferrer">
+            {{ video.title | escape }}
+          </a>
+        </h2>
+
+        {% if video.brief %}
+        <p class="video-card-brief">{{ video.brief }}</p>
+        {% endif %}
+
+        {% if video.highlights and video.highlights.size > 0 %}
+        <ul class="video-card-highlights">
+          {% for point in video.highlights %}
+          <li>{{ point }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+
+        <div class="video-card-footer">
+          {% if video.tags and video.tags.size > 0 %}
+          <div class="video-card-tags" aria-label="视频标签">
+            {% for tag in video.tags %}
+            <button type="button" class="tag video-tag-btn" data-tag="{{ tag | escape }}">{{ tag }}</button>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <div class="video-card-actions">
+            {% if video.related_note and video.related_note.url %}
+            <a href="{{ video.related_note.url | relative_url }}" class="video-action-note" title="{{ video.related_note.title | escape }}">
+              配套笔记 →
+            </a>
+            {% endif %}
+            <a href="{{ video.url }}" class="video-action-watch" target="_blank" rel="noopener noreferrer">
+              前往 {{ video.platform | default: "原平台" }} 观看 ↗
+            </a>
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+
+    <div class="video-empty" id="video-empty" hidden>
+      没有找到匹配的视频，换个关键词、分类或标签试试。
+    </div>
+    {% else %}
+    <div class="video-empty">
+      视频内容还在整理发布中，敬请期待。
+    </div>
+    {% endif %}
+  </div>
+</section>
