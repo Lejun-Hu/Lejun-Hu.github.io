@@ -11,7 +11,17 @@ description: Egan 的个人主页与 AI Infra 技术博客：聚焦大模型集�
 
 <!-- ===== 首屏 Hero：极简极客工程师名片 ===== -->
 <section id="about" class="hero-section grid-bg">
-  <div class="container home-container">
+  <div class="container home-container hero-home-container">
+    <div class="site-updated-bar">
+      <time class="site-updated-text" datetime="{{ site.time | date_to_xmlschema }}" title="站点最近构建更新时间（北京时间 UTC+8）">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"></circle>
+          <polyline points="12 6 12 12 16 14"></polyline>
+        </svg>
+        <span>Last updated {{ site.time | date: "%Y-%m-%d %H:%M" }} UTC+8</span>
+      </time>
+    </div>
+
     <div class="hero-card">
       <div class="hero-top">
         <div class="hero-avatar-wrap">

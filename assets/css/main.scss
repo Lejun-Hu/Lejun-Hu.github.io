@@ -1269,6 +1269,44 @@ a {
   }
 }
 
+.hero-home-container {
+  position: relative;
+}
+
+.site-updated-bar {
+  position: absolute;
+  top: -2.2rem;
+  right: var(--space-lg);
+  display: flex;
+  justify-content: flex-end;
+
+  @media (max-width: 768px) {
+    position: static;
+    margin-bottom: 12px;
+  }
+}
+
+.site-updated-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--color-text-muted);
+  opacity: 0.68;
+  transition: opacity 0.18s ease;
+
+  &:hover {
+    opacity: 1;
+  }
+
+  @media (max-width: 640px) {
+    font-size: 0.68rem;
+  }
+}
+
 .hero-card {
   max-width: 900px;
 }

@@ -50,6 +50,9 @@ plugins:
 # 允许发布未来日期的文档
 future: true
 
+# 统一使用北京时间，确保 GitHub Pages 构建时 site.time 准确显示 UTC+8
+timezone: Asia/Shanghai
+
 # 排除文件
 exclude:
   - README.md
