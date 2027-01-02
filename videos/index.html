@@ -11,37 +11,42 @@ permalink: /videos/
 {% assign platforms = video_list | map: "platform" | uniq %}
 
 <!-- ===== 技术视频页头部 ===== -->
-<section class="section video-hero">
-  <div class="container video-container">
-    <nav class="video-breadcrumb" aria-label="面包屑导航">
+<section class="page-hero grid-bg">
+  <div class="container page-container">
+    <nav class="breadcrumb" aria-label="面包屑导航">
       <a href="{{ '/' | relative_url }}">首页</a>
-      <span class="video-breadcrumb-sep" aria-hidden="true">/</span>
-      <span class="video-breadcrumb-current">{{ video_data.title | default: "技术视频" }}</span>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <span class="breadcrumb-current">{{ video_data.title | default: "技术视频" }}</span>
     </nav>
 
-    <div class="video-hero-main">
-      <div class="video-hero-badge" aria-hidden="true">▶</div>
-      <div class="video-hero-text">
-        <h1 class="video-hero-title">{{ video_data.title | default: "技术视频" }}</h1>
-        <p class="video-hero-desc">
+    <div class="page-hero-head">
+      <div class="page-hero-icon page-hero-icon-video" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+          <polygon points="7 4 20 12 7 20 7 4"></polygon>
+        </svg>
+      </div>
+      <div>
+        <span class="section-kicker section-kicker-video">VIDEO ARCHIVE</span>
+        <h1 class="page-hero-title">{{ video_data.title | default: "技术视频" }}</h1>
+        <p class="page-hero-desc">
           {{ video_data.description | default: "收录个人在其他平台发布的技术解读视频，附核心内容概要与原平台观看链接。" }}
         </p>
       </div>
     </div>
 
-    <div class="video-stats">
-      <div class="video-stat">
-        <span class="video-stat-num">{{ video_count }}</span>
-        <span class="video-stat-label">收录视频</span>
+    <div class="page-stats">
+      <div class="stat-pill">
+        <span class="stat-num stat-num-video">{{ video_count }}</span>
+        <span class="stat-label">收录视频</span>
       </div>
-      <div class="video-stat">
-        <span class="video-stat-num">{{ platforms | size }}</span>
-        <span class="video-stat-label">发布平台</span>
+      <div class="stat-pill">
+        <span class="stat-num stat-num-video">{{ platforms | size }}</span>
+        <span class="stat-label">发布平台</span>
       </div>
       {% if video_count > 0 and video_list.first.date %}
-      <div class="video-stat">
-        <span class="video-stat-num">{{ video_list.first.date }}</span>
-        <span class="video-stat-label">最近更新</span>
+      <div class="stat-pill">
+        <span class="stat-num stat-num-video">{{ video_list.first.date }}</span>
+        <span class="stat-label">最近更新</span>
       </div>
       {% endif %}
     </div>
@@ -49,21 +54,27 @@ permalink: /videos/
 </section>
 
 <!-- ===== 视频列表与筛选 ===== -->
-<section class="section section-alt video-list-section">
-  <div class="container video-container">
+<section class="section section-alt">
+  <div class="container page-container">
     {% if video_count > 0 %}
-    <div class="video-toolbar">
-      <input
-        type="search"
-        id="video-search"
-        class="video-search-input"
-        placeholder="搜索视频标题、简介、平台或标签…"
-        aria-label="搜索技术视频"
-        autocomplete="off">
+    <div class="filter-toolbar">
+      <div class="search-wrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"></circle>
+          <path d="m21 21-4.3-4.3"></path>
+        </svg>
+        <input
+          type="search"
+          id="video-search"
+          class="filter-search-input filter-search-video"
+          placeholder="搜索视频标题、简介、平台或标签…"
+          aria-label="搜索技术视频"
+          autocomplete="off">
+      </div>
 
       <div class="video-filter-row">
-        <div class="video-filter-chips" id="video-filter-chips" role="group" aria-label="按分类筛选视频">
-          <button type="button" class="video-chip active" data-filter="all">全部</button>
+        <div class="filter-chips" id="video-filter-chips" role="group" aria-label="按分类筛选视频">
+          <button type="button" class="filter-chip video-chip active" data-filter="all">全部</button>
         </div>
         <button type="button" class="video-tag-reset" id="video-tag-reset" hidden>
           清除标签：<span id="video-active-tag-label"></span> ×
@@ -75,7 +86,7 @@ permalink: /videos/
       {% for video in video_list %}
       {% assign platform_slug = video.platform | default: "other" | downcase %}
       <article
-        class="video-card"
+        class="surface-card video-card"
         data-category="{{ video.category | escape }}"
         data-platform="{{ video.platform | escape }}"
         data-title="{{ video.title | escape }}"
@@ -83,19 +94,19 @@ permalink: /videos/
         data-brief="{{ video.brief | strip_html | escape }} {{ video.highlights | join: ' ' | escape }}">
 
         <div class="video-card-header">
-          <span class="video-card-num" aria-hidden="true">V{% if forloop.rindex < 10 %}0{% endif %}{{ forloop.rindex }}</span>
-          <div class="video-card-meta">
+          <span class="item-index item-index-video" aria-hidden="true">V{% if forloop.rindex < 10 %}0{% endif %}{{ forloop.rindex }}</span>
+          <div class="card-meta-row">
             {% if video.platform %}
             <span class="video-platform video-platform-{{ platform_slug }}">{{ video.platform }}</span>
             {% endif %}
             {% if video.category %}
-            <span class="video-category">{{ video.category }}</span>
+            <span class="meta-badge">{{ video.category }}</span>
             {% endif %}
             {% if video.date %}
-            <span class="video-date">{{ video.date }}</span>
+            <span class="meta-date">{{ video.date }}</span>
             {% endif %}
             {% if video.duration %}
-            <span class="video-duration">时长 {{ video.duration }}</span>
+            <span class="meta-date">· {{ video.duration }}</span>
             {% endif %}
           </div>
         </div>
@@ -120,21 +131,23 @@ permalink: /videos/
 
         <div class="video-card-footer">
           {% if video.tags and video.tags.size > 0 %}
-          <div class="video-card-tags" aria-label="视频标签">
+          <div class="card-tags-mini" aria-label="视频标签">
             {% for tag in video.tags %}
-            <button type="button" class="tag video-tag-btn" data-tag="{{ tag | escape }}">{{ tag }}</button>
+            <button type="button" class="tag-subtle video-tag-btn" data-tag="{{ tag | escape }}">{{ tag }}</button>
             {% endfor %}
           </div>
           {% endif %}
 
           <div class="video-card-actions">
             {% if video.related_note and video.related_note.url %}
-            <a href="{{ video.related_note.url | relative_url }}" class="video-action-note" title="{{ video.related_note.title | escape }}">
-              配套笔记 →
+            <a href="{{ video.related_note.url | relative_url }}" class="btn btn-secondary btn-sm" title="{{ video.related_note.title | escape }}">
+              <span>配套笔记</span>
+              <span aria-hidden="true">→</span>
             </a>
             {% endif %}
-            <a href="{{ video.url }}" class="video-action-watch" target="_blank" rel="noopener noreferrer">
-              前往 {{ video.platform | default: "原平台" }} 观看 ↗
+            <a href="{{ video.url }}" class="btn btn-video btn-sm" target="_blank" rel="noopener noreferrer">
+              <span>前往 {{ video.platform | default: "原平台" }} 观看</span>
+              <span aria-hidden="true">↗</span>
             </a>
           </div>
         </div>
@@ -142,11 +155,11 @@ permalink: /videos/
       {% endfor %}
     </div>
 
-    <div class="video-empty" id="video-empty" hidden>
+    <div class="empty-state" id="video-empty" hidden>
       没有找到匹配的视频，换个关键词、分类或标签试试。
     </div>
     {% else %}
-    <div class="video-empty">
+    <div class="empty-state">
       视频内容还在整理发布中，敬请期待。
     </div>
     {% endif %}

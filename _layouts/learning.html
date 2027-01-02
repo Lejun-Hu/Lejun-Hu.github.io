@@ -2,7 +2,38 @@
 layout: default
 ---
 
-<!-- 学习资料 & 计划：Markdown 表格版容器 -->
-<div class="learning-page">
-  {{ content }}
-</div>
+<section class="page-hero grid-bg">
+  <div class="container page-container">
+    <nav class="breadcrumb" aria-label="面包屑导航">
+      <a href="{{ '/' | relative_url }}">首页</a>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <a href="{{ '/notes/' | relative_url }}">技术笔记</a>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <span class="breadcrumb-current">{{ page.title }}</span>
+    </nav>
+
+    <div class="page-hero-head">
+      <div class="page-hero-icon page-hero-icon-blue" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 11l3 3L22 4"></path>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+        </svg>
+      </div>
+      <div>
+        <span class="section-kicker">ROADMAP &amp; CURATED RESOURCES</span>
+        <h1 class="page-hero-title">{{ page.title }}</h1>
+        <p class="page-hero-desc">
+          将 AI Infra 学习当作长期工程项目来推进：记录阶段性路线进度，并沉淀值得反复精读的在线书、白皮书与技术文章。
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section-alt">
+  <div class="container page-container">
+    <article class="learning-page note-content">
+      {{ content }}
+    </article>
+  </div>
+</section>

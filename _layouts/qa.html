@@ -30,25 +30,25 @@
 
       <main class="main-content" role="main">
         <!-- 题目区 -->
-        <section class="qa-question-hero">
+        <section class="page-hero grid-bg">
           <div class="container qa-question-container">
-            <nav class="qa-breadcrumb" aria-label="面包屑导航">
-              <a href="{{ '/notes/' | relative_url }}">学习笔记</a>
-              <span class="qa-breadcrumb-sep" aria-hidden="true">/</span>
+            <nav class="breadcrumb" aria-label="面包屑导航">
+              <a href="{{ '/' | relative_url }}">首页</a>
+              <span class="breadcrumb-sep" aria-hidden="true">/</span>
               <a href="{{ '/qa/' | relative_url }}">面试难题集</a>
-              <span class="qa-breadcrumb-sep" aria-hidden="true">/</span>
-              <span class="qa-breadcrumb-current">Q{% if q_num < 10 %}0{% endif %}{{ q_num }}</span>
+              <span class="breadcrumb-sep" aria-hidden="true">/</span>
+              <span class="breadcrumb-current">Q{% if q_num < 10 %}0{% endif %}{{ q_num }}</span>
             </nav>
 
-            <div class="qa-question-card">
+            <div class="surface-card qa-question-card">
               <div class="qa-mark qa-mark-q" aria-hidden="true">Q</div>
               <div class="qa-question-main">
-                <div class="qa-question-meta">
+                <div class="card-meta-row">
                   {% if page.category %}
-                  <span class="qa-category">{{ page.category }}</span>
+                  <span class="meta-badge meta-badge-qa">{{ page.category }}</span>
                   {% endif %}
                   {% if page.date %}
-                  <span class="qa-date">{{ page.date | date: "%Y-%m-%d" }}</span>
+                  <span class="meta-date">{{ page.date | date: "%Y-%m-%d" }}</span>
                   {% endif %}
                 </div>
 
@@ -59,9 +59,9 @@
                 {% endif %}
 
                 {% if page.tags %}
-                <div class="qa-question-tags">
+                <div class="card-tags-mini">
                   {% for tag in page.tags %}
-                  <span class="tag">{{ tag }}</span>
+                  <span class="tag-subtle">{{ tag }}</span>
                   {% endfor %}
                 </div>
                 {% endif %}
@@ -79,7 +79,7 @@
                 <span class="qa-summary-text">
                   <span class="qa-summary-title">参考答案</span>
                   <span class="qa-summary-sub">
-                    <span class="qa-summary-closed">先独立思考，再点击展开</span>
+                    <span class="qa-summary-closed">先独立思考，再点击展开参考解答</span>
                     <span class="qa-summary-open">点击收起解答</span>
                   </span>
                 </span>
@@ -93,7 +93,7 @@
             {% if prev_q or next_q %}
             <nav class="qa-question-nav" aria-label="题目导航">
               {% if prev_q %}
-              <a class="qa-nav-link prev" href="{{ prev_q.url | relative_url }}">
+              <a class="surface-card qa-nav-link prev" href="{{ prev_q.url | relative_url }}">
                 <span class="qa-nav-label">← 上一题</span>
                 <span class="qa-nav-title">{{ prev_q.title | escape }}</span>
               </a>
@@ -102,7 +102,7 @@
               {% endif %}
 
               {% if next_q %}
-              <a class="qa-nav-link next" href="{{ next_q.url | relative_url }}">
+              <a class="surface-card qa-nav-link next" href="{{ next_q.url | relative_url }}">
                 <span class="qa-nav-label">下一题 →</span>
                 <span class="qa-nav-title">{{ next_q.title | escape }}</span>
               </a>
@@ -114,17 +114,25 @@
 
             <div class="qa-back-row">
               <a href="{{ '/qa/' | relative_url }}" class="btn btn-secondary">
-                ← 返回面试难题集
+                <span aria-hidden="true">←</span>
+                <span>返回面试难题集</span>
               </a>
-              <a href="{{ '/notes/' | relative_url }}" class="btn btn-secondary">
-                学习笔记
+              <a href="{{ '/notes/' | relative_url }}" class="btn btn-ghost">
+                <span>技术笔记</span>
+                <span aria-hidden="true">→</span>
               </a>
             </div>
 
             <div class="note-disclaimer">
-              <div class="note-disclaimer-icon">💡</div>
+              <div class="note-disclaimer-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <path d="M12 16v-4"></path>
+                  <path d="M12 8h.01"></path>
+                </svg>
+              </div>
               <div class="note-disclaimer-content">
-                <p>解答来自作者面试后的整理与源码核对，以学习交流为目的分享。如发现描述有误或存在更完整的回答，欢迎通过 <a href="mailto:{{ site.author.email }}">邮件</a> 联系指正。</p>
+                <p>解答来自作者面试后的整理与源码核对，以技术交流为目的分享。如发现描述有误或存在更完整的回答，欢迎通过 <a href="mailto:{{ site.author.email }}">邮件</a> 联系指正。</p>
               </div>
             </div>
           </div>
@@ -137,7 +145,7 @@
 
     <script src="{{ '/assets/js/main.js' | relative_url }}"></script>
 
-    <!-- Prism 客户端语法高亮增强（与笔记详情页保持一致） -->
+    <!-- Prism 客户端语法高亮增强 -->
     <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-core.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-clike.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-c.min.js"></script>

@@ -3,56 +3,35 @@
 # ============================================
 
 # 网站标题（显示在浏览器标签和页面头部）
-title: "Egan's Personal Page"
+title: "Egan"
 
-# 副标题/一句话介绍
-description: |
-  Software Engineer with 1.5+ year of industry experience in collective communication for custom AI accelerators. <br>
-  Currently expanding expertise across the full AI infra stack:<br>
-  • Device-side MoE communication kernal function on ASIC  <br>
-  • RDMA/verbs, in-network compute (SHARP), and scale-up/scale-out interconnect (NVLink, UALink, InfiniBand)<br>
-  • NCCL-level transport and collective communication <br>
-  • Accelerator architecture (GPGPU & DSA) <br>
-  • LLM training and inference framwork(VLLM &SGLang)<br>
-  <br>
-  Passionate about bridging the gap between software stack and AI hardware accelerator.
+# 站点元描述（用于 SEO 与分享卡片，纯文本不含 HTML 标签）
+description: "AI Infra 工程师的个人主页与技术笔记：聚焦大模型集合通信（NCCL / DeepEP）、RDMA 与在网计算、GPU 互联架构及推理框架。"
 
-
-#旧版本个人描述
-# • Hardware drivers & low-level protocol interaction<br>
-# • Collective communication primitives<br>
-# • LLM training & inference optimization
-# 你的邮箱
+# 邮箱
 email: 443462147@qq.com
-
-# 网站域名（GitHub Pages 会自动配置，本地开发时可留空）
-# url: "https://your-username.github.io"
 
 # 作者信息（用于 SEO 和元数据）
 author:
   name: Egan
   email: 443462147@qq.com
-  #github: lejunhu
-  linkedin: tbd
+  github: Lejun-Hu
+  # linkedin:
   location: 深圳, 中国
 
 # ============================================
 # Jekyll 构建设置
 # ============================================
 
-# 使用的主题（可选，如果不使用远程主题则留空）
-# theme: minima
-
-# 插件（GitHub Pages 白名单内的插件）
 plugins:
-  - jekyll-feed      # 生成 RSS 订阅
-  - jekyll-sitemap   # 生成站点地图（利于 SEO）
-  - jekyll-seo-tag   # 自动生成 SEO 标签
+  - jekyll-feed
+  - jekyll-sitemap
+  - jekyll-seo-tag
 
 # 允许发布未来日期的文档
 future: true
 
-# 排除文件（这些文件不会被构建到最终网站）
+# 排除文件
 exclude:
   - README.md
   - Gemfile
@@ -60,38 +39,36 @@ exclude:
   - node_modules
   - vendor
   - cv-website.zip
-  - rules        # 内部写作规则，仅供模型调用，不发布
+  - rules
 
 # ============================================
 # 自定义集合配置
 # ============================================
 
-# 笔记集合：_notes/ 目录下的文章
 collections:
   notes:
-    output: true          # 生成独立的 HTML 页面
-    permalink: /notes/:name/  # 默认基于文件名生成 URL
+    output: true
+    permalink: /notes/:name/
   qa:
-    output: true          # 面试难题集：每题生成独立页面
+    output: true
     permalink: /qa/:name/
 
-# 默认 Front Matter（为所有文件设置默认值）
 defaults:
   -
     scope:
-      path: ""        # 应用到所有文件
-      type: "pages"   # 仅页面类型
+      path: ""
+      type: "pages"
     values:
-      layout: "default"  # 默认使用 default 布局
+      layout: "default"
   -
     scope:
-      path: ""        # 应用到所有文件
-      type: "notes"   # 仅笔记类型
+      path: ""
+      type: "notes"
     values:
-      layout: "note"  # 笔记默认使用 note 布局
+      layout: "note"
   -
     scope:
-      path: ""        # 应用到所有文件
-      type: "qa"      # 仅面试难题集合
+      path: ""
+      type: "qa"
     values:
-      layout: "qa"    # 题目页默认使用 qa 布局（题目 + 可折叠答案）
+      layout: "qa"

@@ -8,28 +8,45 @@
   {% include head.html %}
 
   <body>
+    <!-- 顶部细阅读进度条 -->
+    <div class="reading-progress" id="reading-progress" aria-hidden="true"></div>
+
     <div class="page-wrapper">
 
       {% include header.html %}
 
       <main class="main-content" role="main">
         <!-- 笔记文章头部 -->
-        <section class="section note-header">
-          <div class="container">
+        <section class="note-header grid-bg">
+          <div class="container note-header-container">
+            <nav class="breadcrumb" aria-label="面包屑导航">
+              <a href="{{ '/' | relative_url }}">首页</a>
+              <span class="breadcrumb-sep" aria-hidden="true">/</span>
+              <a href="{{ '/notes/' | relative_url }}">技术笔记</a>
+              {% if page.category %}
+              <span class="breadcrumb-sep" aria-hidden="true">/</span>
+              <span class="breadcrumb-current">{{ page.category }}</span>
+              {% endif %}
+            </nav>
+
             <div class="note-header-content">
-              <div class="note-meta">
-                <span class="note-date">{{ page.date | date: "%Y年%m月%d日" }}</span>
+              <div class="card-meta-row">
                 {% if page.category %}
-                <span class="note-category">{{ page.category }}</span>
+                <span class="meta-badge">{{ page.category }}</span>
                 {% endif %}
+                <span class="meta-date">{{ page.date | date: "%Y-%m-%d" }}</span>
               </div>
-              
+
               <h1 class="note-page-title">{{ page.title }}</h1>
-              
+
+              {% if page.description %}
+              <p class="note-page-desc">{{ page.description }}</p>
+              {% endif %}
+
               {% if page.tags %}
-              <div class="note-tags">
+              <div class="card-tags-mini">
                 {% for tag in page.tags %}
-                <span class="tag">{{ tag }}</span>
+                <span class="tag-subtle">{{ tag }}</span>
                 {% endfor %}
               </div>
               {% endif %}
@@ -41,10 +58,10 @@
         <section class="section note-body">
           <div class="container note-container">
             <!-- 左侧浮动目录 -->
-            <aside class="toc-sidebar">
+            <aside class="toc-sidebar" aria-label="文章目录">
               <div class="toc-sidebar-inner">
-                <nav class="toc-nav" aria-label="文章目录">
-                  <div class="toc-title">目录</div>
+                <nav class="toc-nav">
+                  <div class="toc-title">ON THIS PAGE</div>
                   <ul class="toc-list" id="toc-list">
                     <!-- JS 动态生成目录项 -->
                   </ul>
@@ -57,19 +74,30 @@
               <article class="note-content" id="note-content">
                 {{ content }}
               </article>
-              
+
               <!-- 返回链接 -->
               <div class="note-nav">
                 <a href="{{ '/notes/' | relative_url }}" class="btn btn-secondary">
-                  ← 返回笔记列表
+                  <span aria-hidden="true">←</span>
+                  <span>返回技术笔记列表</span>
+                </a>
+                <a href="{{ '/videos/' | relative_url }}" class="btn btn-ghost">
+                  <span>浏览技术视频</span>
+                  <span aria-hidden="true">→</span>
                 </a>
               </div>
 
               <!-- 文章声明 -->
               <div class="note-disclaimer">
-                <div class="note-disclaimer-icon">💡</div>
+                <div class="note-disclaimer-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <path d="M12 16v-4"></path>
+                    <path d="M12 8h.01"></path>
+                  </svg>
+                </div>
                 <div class="note-disclaimer-content">
-                  <p>本文内容均来自作者个人学习理解，以学习交流为目的分享。如发现描述有误或存在不足之处，欢迎通过 <a href="mailto:{{ site.author.email }}">邮件</a> 联系指正。</p>
+                  <p>本文内容均来自作者个人学习理解与源码核实，以技术交流为目的分享。如发现描述有误或存在不足之处，欢迎通过 <a href="mailto:{{ site.author.email }}">邮件</a> 联系指正。</p>
                 </div>
               </div>
             </div>
@@ -91,16 +119,12 @@
     <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-python.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-bash.min.js"></script>
     <script>
-      // Prism 增强着色（带三重兜底：任何加载不完整的情况都不动 DOM，保留 Rouge 高亮）
       (function () {
-        // ① Prism 没加载成功 → 保留 Rouge 高亮
         if (typeof Prism === 'undefined') return;
-        // ② 语言组件不齐全 → 保留 Rouge 高亮（防止 Prism 把代码块剥成纯文本）
         var required = ['c', 'cpp', 'python', 'bash'];
         for (var i = 0; i < required.length; i++) {
           if (!Prism.languages[required[i]]) return;
         }
-        // ③ 扩展语法：自有 API 前缀 + 成员访问
         ['cpp', 'c'].forEach(function (lang) {
           Prism.languages.insertBefore(lang, 'function', {
             'local-api': /\b(?:nccl|nvshmem|cuda|cuMem|nvml|ibv|torch)[A-Za-z0-9_]*\b/
@@ -109,11 +133,10 @@
             'member': { pattern: /(->|\.)[a-zA-Z_]\w*/, lookbehind: true, alias: 'property' }
           });
         });
-        // ④ 逐块重着色：只动"语法已加载"的块，其余保留 Rouge 结果
         document.querySelectorAll('pre code[class*="language-"]').forEach(function (el) {
           var m = /language-([\w-]+)/.exec(el.className);
           var lang = m && m[1].toLowerCase();
-          if (!lang || !Prism.languages[lang]) return;   // 语法缺失 → 不动，保留 Rouge
+          if (!lang || !Prism.languages[lang]) return;
           Prism.highlightElement(el);
         });
       })();

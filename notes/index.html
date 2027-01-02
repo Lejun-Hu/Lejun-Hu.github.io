@@ -1,90 +1,155 @@
 ---
 layout: default
-title: 学习笔记
-description: 记录技术学习心得、工具使用笔记和收藏的有用链接
+title: 技术笔记
+description: 记录 AI 全栈、集合通信、GPU 互联架构与源码精读的深度技术笔记
+permalink: /notes/
 ---
 
-<!-- ===== 笔记列表页 ===== -->
-<section class="section notes-hero">
-  <div class="container">
-    <h1 class="section-title">📝 学习笔记</h1>
-    <p class="notes-intro">
-      这里会不定期更新博主自己的学习笔记和对于AI全栈的学习心得。但是由于博主目前仍然是一个全职打工的牛马,笔记<!--
-      -->的更新只能是业余时间抽空,速度有限敬请谅解。如果你觉得帖子写的不错,请大方分享给你的好伙伴们，<!--
-      -->如果有描述不准确的地方,也欢迎指正。
-    </p>
+{% assign published_notes = site.notes | where: "published", true | sort: "date" | reverse %}
+{% assign notes_count = published_notes | size %}
+{% assign note_categories = published_notes | map: "category" | compact | uniq %}
 
-    <div class="hero-actions">
-      <a href="{{ '/learning/' | relative_url }}" class="btn btn-primary">
-        📋 学习资料 &amp; 计划
-      </a>
-      <a href="{{ '/videos/' | relative_url }}" class="btn btn-secondary">
-        🎬 技术视频
-      </a>
-    </div>
-  </div>
-</section>
+<!-- ===== 技术笔记页头部 ===== -->
+<section class="page-hero grid-bg">
+  <div class="container page-container">
+    <nav class="breadcrumb" aria-label="面包屑导航">
+      <a href="{{ '/' | relative_url }}">首页</a>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <span class="breadcrumb-current">技术笔记</span>
+    </nav>
 
-<!-- ===== 面试难题集入口（独立于日常日期笔记卡片） ===== -->
-<section class="notes-feature">
-  <div class="container">
-    <a href="{{ '/qa/' | relative_url }}" class="qa-promo">
-      <div class="qa-promo-badge" aria-hidden="true">Q&amp;A</div>
-      <div class="qa-promo-content">
-        <p class="qa-promo-kicker">专题笔记 · 面试复盘</p>
-        <h2 class="qa-promo-title">面试难题集</h2>
-        <p class="qa-promo-desc">
-          面试中被问到的难题与系统解答。每道题先给出问题，把参考答案折叠在下方，适合先独立思考，再展开对照。
+    <div class="page-hero-head">
+      <div class="page-hero-icon page-hero-icon-blue" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+          <path d="M8 7h8"></path>
+          <path d="M8 11h6"></path>
+        </svg>
+      </div>
+      <div>
+        <span class="section-kicker">TECHNICAL NOTES</span>
+        <h1 class="page-hero-title">技术笔记</h1>
+        <p class="page-hero-desc">
+          不定期沉淀 AI 算力全栈、集合通信源码精读与硬件互联调研心得。利用业余时间持续打磨，欢迎分享交流与邮件指正。
         </p>
       </div>
-      <div class="qa-promo-action">
-        <span class="qa-promo-count">已收录 {{ site.qa | size }} 道题</span>
-        <span class="qa-promo-btn">进入面试难题集 →</span>
+    </div>
+
+    <div class="page-stats">
+      <div class="stat-pill">
+        <span class="stat-num">{{ notes_count }}</span>
+        <span class="stat-label">已发布笔记</span>
       </div>
-    </a>
+      <div class="stat-pill">
+        <span class="stat-num">{{ note_categories | size }}</span>
+        <span class="stat-label">技术专题</span>
+      </div>
+      {% if notes_count > 0 %}
+      <div class="stat-pill">
+        <span class="stat-num">{{ published_notes.first.date | date: "%Y-%m-%d" }}</span>
+        <span class="stat-label">最近更新</span>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- 紧凑专题快捷入口（替代原有笨重横幅） -->
+    <div class="sub-entry-grid">
+      <a href="{{ '/qa/' | relative_url }}" class="surface-card sub-entry-card sub-entry-qa">
+        <div class="sub-entry-icon" aria-hidden="true">Q&amp;A</div>
+        <div class="sub-entry-body">
+          <span class="sub-entry-title">面试难题集</span>
+          <span class="sub-entry-desc">已收录 {{ site.qa | size }} 题 · 题目常驻、参考解答折叠对照</span>
+        </div>
+        <span class="sub-entry-arrow" aria-hidden="true">→</span>
+      </a>
+
+      <a href="{{ '/learning/' | relative_url }}" class="surface-card sub-entry-card sub-entry-learning">
+        <div class="sub-entry-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+        </div>
+        <div class="sub-entry-body">
+          <span class="sub-entry-title">学习路线 &amp; 精选资料</span>
+          <span class="sub-entry-desc">AI Infra 阶段性计划、精选在线书与高质量技术博客</span>
+        </div>
+        <span class="sub-entry-arrow" aria-hidden="true">→</span>
+      </a>
+    </div>
   </div>
 </section>
 
+<!-- ===== 笔记列表与筛选 ===== -->
 <section class="section section-alt">
-  <div class="container">
-    <div class="notes-grid">
-      {% for note in site.notes reversed %}
-      {% if note.published %}
-      <article class="note-card">
-        <div class="note-meta">
-          <span class="note-date">{{ note.date | date: "%Y-%m-%d" }}</span>
+  <div class="container page-container">
+    {% if notes_count > 0 %}
+    <div class="filter-toolbar">
+      <div class="search-wrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"></circle>
+          <path d="m21 21-4.3-4.3"></path>
+        </svg>
+        <input
+          type="search"
+          id="notes-search"
+          class="filter-search-input"
+          placeholder="搜索笔记标题、标签或摘要…"
+          aria-label="搜索技术笔记"
+          autocomplete="off">
+      </div>
+      <div class="filter-chips" id="notes-filter-chips" role="group" aria-label="按分类筛选笔记">
+        <button type="button" class="filter-chip active" data-filter="all">全部</button>
+      </div>
+    </div>
+
+    <div class="notes-grid" id="notes-grid">
+      {% for note in published_notes %}
+      <article
+        class="surface-card note-card"
+        data-category="{{ note.category | escape }}"
+        data-title="{{ note.title | escape }}"
+        data-tags="{{ note.tags | join: ' ' | escape }}"
+        data-desc="{{ note.description | strip_html | escape }}">
+        <div class="card-meta-row">
           {% if note.category %}
-          <span class="note-category">{{ note.category }}</span>
+          <span class="meta-badge">{{ note.category }}</span>
           {% endif %}
+          <span class="meta-date">{{ note.date | date: "%Y-%m-%d" }}</span>
         </div>
-        
-        <h2 class="note-title">
+
+        <h2 class="note-card-title">
           <a href="{{ note.url | relative_url }}">{{ note.title }}</a>
         </h2>
-        
+
         {% if note.description %}
-        <p class="note-excerpt">{{ note.description }}</p>
+        <p class="note-card-excerpt">{{ note.description }}</p>
         {% endif %}
-        
-        {% if note.tags %}
-        <div class="note-tags">
-          {% for tag in note.tags %}
-          <span class="tag">{{ tag }}</span>
-          {% endfor %}
+
+        <div class="note-card-footer">
+          {% if note.tags %}
+          <div class="card-tags-mini">
+            {% for tag in note.tags limit: 4 %}
+            <span class="tag-subtle">{{ tag }}</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <a href="{{ note.url | relative_url }}" class="note-read-link">
+            <span>阅读全文</span>
+            <span aria-hidden="true">→</span>
+          </a>
         </div>
-        {% endif %}
-        
-        <a href="{{ note.url | relative_url }}" class="note-read-more">
-          阅读全文 →
-        </a>
       </article>
-      {% endif %}
       {% endfor %}
     </div>
-    
-    {% if site.notes.size == 0 %}
-    <div class="notes-empty">
-      <p>暂无笔记，敬请期待...</p>
+
+    <div class="empty-state" id="notes-empty" hidden>
+      没有找到匹配的笔记，换个关键词或分类试试。
+    </div>
+    {% else %}
+    <div class="empty-state">
+      暂无笔记，敬请期待。
     </div>
     {% endif %}
   </div>

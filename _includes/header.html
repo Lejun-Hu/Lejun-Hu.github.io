@@ -1,34 +1,44 @@
 <!-- 顶部导航栏 -->
 <header class="site-header">
-  <div class="container">
+  <div class="container header-inner">
 
-    <!-- Logo/名字 -->
+    <!-- 站点标识 -->
     <a class="site-title" href="{{ '/' | relative_url }}">
-      {{ site.title }}
+      <span class="site-logo-dot" aria-hidden="true"></span>
+      <span>{{ site.title }}</span>
+      <span class="site-title-sub">AI Infra</span>
     </a>
 
     <!-- 导航菜单 -->
-    <nav class="site-nav">
-      <!-- 桌面端导航链接 -->
-      <div class="nav-links">
-        <a href="{{ '/' | relative_url }}#about" class="nav-link">关于我</a>
-        <a href="{{ '/' | relative_url }}#experience" class="nav-link">工作经历</a>
-        <a href="{{ '/' | relative_url }}#skills" class="nav-link">技能</a>
-        <a href="{{ '/' | relative_url }}#projects" class="nav-link">项目</a>
-        <a href="{{ '/notes/' | relative_url }}" class="nav-link">笔记</a>
-        <a href="{{ '/videos/' | relative_url }}" class="nav-link">技术视频</a>
-        <a href="{{ '/learning/' | relative_url }}" class="nav-link">学习资料&amp;计划</a>
-        <a href="{{ '/' | relative_url }}#contact" class="nav-link">联系方式</a>
+    <nav class="site-nav" aria-label="主导航">
+      <div class="nav-links" id="nav-links">
+        <a href="{{ '/' | relative_url }}" class="nav-link{% if page.url == '/' or page.url == '/index.html' %} active{% endif %}">首页</a>
+        <a href="{{ '/notes/' | relative_url }}" class="nav-link{% if page.url contains '/notes/' or page.url contains '/learning/' %} active{% endif %}">笔记</a>
+        <a href="{{ '/videos/' | relative_url }}" class="nav-link{% if page.url contains '/videos/' %} active{% endif %}">技术视频</a>
+        <a href="{{ '/qa/' | relative_url }}" class="nav-link{% if page.url contains '/qa/' %} active{% endif %}">面试题</a>
+        <a href="{{ '/' | relative_url }}#contact" class="nav-link">联系</a>
       </div>
 
-      <!-- 主题切换按钮 -->
-      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换主题" onclick="toggleTheme()">
-        <span class="theme-icon-light" aria-hidden="true">☀️</span>
-        <span class="theme-icon-dark" aria-hidden="true">🌙</span>
+      <!-- 主题切换按钮（线性 SVG 图标） -->
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深浅色主题" onclick="toggleTheme()">
+        <svg class="theme-icon-light" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2"></path>
+          <path d="M12 20v2"></path>
+          <path d="m4.93 4.93 1.41 1.41"></path>
+          <path d="m17.66 17.66 1.41 1.41"></path>
+          <path d="M2 12h2"></path>
+          <path d="M20 12h2"></path>
+          <path d="m6.34 17.66-1.41 1.41"></path>
+          <path d="m19.07 4.93-1.41 1.41"></path>
+        </svg>
+        <svg class="theme-icon-dark" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+        </svg>
       </button>
 
-      <!-- 移动端汉堡菜单按钮（小屏幕显示） -->
-      <button class="menu-toggle" aria-label="切换菜单" onclick="toggleMenu()">
+      <!-- 移动端菜单按钮 -->
+      <button type="button" class="menu-toggle" aria-label="切换菜单" aria-expanded="false" onclick="toggleMenu()">
         <span></span>
         <span></span>
         <span></span>
