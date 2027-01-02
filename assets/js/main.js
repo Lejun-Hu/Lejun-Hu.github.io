@@ -1,6 +1,41 @@
 // ============================================
-// 1. 主题切换 & 移动端菜单
+// 1. 主题切换、色调切换 & 移动端菜单（含互斥与状态栏同步）
 // ============================================
+
+const THEME_BAR_COLORS = {
+  tech: { dark: '#080a0f', light: '#ffffff' },
+  morandi: { dark: '#131518', light: '#f6f4ef' },
+  amber: { dark: '#0f0d0b', light: '#fcf9f3' },
+  forest: { dark: '#0d1412', light: '#f4f7f4' },
+  rose: { dark: '#14121d', light: '#faf5f2' }
+};
+
+function syncThemeColorMeta() {
+  const meta = document.getElementById('meta-theme-color');
+  if (!meta) return;
+  const html = document.documentElement;
+  const theme = html.getAttribute('data-theme') || 'dark';
+  const palette = html.getAttribute('data-palette') || 'tech';
+  const set = THEME_BAR_COLORS[palette] || THEME_BAR_COLORS.tech;
+  meta.setAttribute('content', set[theme] || set.dark);
+}
+
+function closeMobileNav() {
+  const nav = document.getElementById('nav-links');
+  const toggle = document.querySelector('.menu-toggle');
+  if (nav) nav.classList.remove('active');
+  if (toggle) {
+    toggle.classList.remove('active');
+    toggle.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function closePaletteMenu() {
+  const menu = document.getElementById('palette-menu');
+  const trigger = document.getElementById('palette-trigger');
+  if (menu) menu.hidden = true;
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+}
 
 function toggleTheme() {
   const html = document.documentElement;
@@ -9,6 +44,7 @@ function toggleTheme() {
 
   html.setAttribute('data-theme', newTheme);
   localStorage.setItem('theme', newTheme);
+  syncThemeColorMeta();
 }
 
 // 色调主题切换器（科技风 / 莫兰迪 / 暖书房 / 森氧林 / 暮玫松，跨页面持久化）
@@ -24,6 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const valid = ['tech', 'morandi', 'amber', 'forest', 'rose'].includes(palette) ? palette : 'tech';
     document.documentElement.setAttribute('data-palette', valid);
     localStorage.setItem('palette', valid);
+    syncThemeColorMeta();
 
     options.forEach(opt => {
       const isCurrent = opt.dataset.palette === valid;
@@ -32,14 +69,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function closeMenu() {
-    menu.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-  }
-
   function togglePaletteMenu(e) {
     e.stopPropagation();
     const willOpen = menu.hidden;
+    if (willOpen) closeMobileNav();
     menu.hidden = !willOpen;
     trigger.setAttribute('aria-expanded', String(willOpen));
   }
@@ -52,18 +85,21 @@ document.addEventListener('DOMContentLoaded', () => {
   options.forEach(opt => {
     opt.addEventListener('click', () => {
       applyPalette(opt.dataset.palette);
-      closeMenu();
+      closePaletteMenu();
     });
   });
 
   document.addEventListener('click', (e) => {
     if (!picker.contains(e.target)) {
-      closeMenu();
+      closePaletteMenu();
     }
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeMenu();
+    if (e.key === 'Escape') {
+      closePaletteMenu();
+      closeMobileNav();
+    }
   });
 });
 
@@ -73,22 +109,25 @@ function toggleMenu() {
   if (!nav || !toggle) return;
 
   const isOpen = nav.classList.toggle('active');
+  if (isOpen) closePaletteMenu();
   toggle.classList.toggle('active', isOpen);
   toggle.setAttribute('aria-expanded', String(isOpen));
 }
 
-// 点击站内锚点时自动关闭移动端菜单
+// 点击站内锚点或页面空白处时自动关闭移动端菜单
 document.addEventListener('DOMContentLoaded', () => {
   const nav = document.getElementById('nav-links');
   const toggle = document.querySelector('.menu-toggle');
   if (!nav || !toggle) return;
 
   nav.querySelectorAll('a').forEach(link => {
-    link.addEventListener('click', () => {
-      nav.classList.remove('active');
-      toggle.classList.remove('active');
-      toggle.setAttribute('aria-expanded', 'false');
-    });
+    link.addEventListener('click', closeMobileNav);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (nav.classList.contains('active') && !nav.contains(e.target) && !toggle.contains(e.target)) {
+      closeMobileNav();
+    }
   });
 });
 
@@ -212,83 +251,154 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ============================================
-// 4. 笔记页面浮动目录侧边栏 (TOC Sidebar)
+// 4. 笔记页面目录系统（桌面侧边栏 + 移动端底部滑出抽屉 + 回顶）
 // ============================================
 
 (function () {
   const tocList = document.getElementById('toc-list');
+  const mobileTocList = document.getElementById('mobile-toc-list');
   const noteContent = document.getElementById('note-content');
+  const mobileFab = document.getElementById('mobile-note-fab');
+  const mobileOpenBtn = document.getElementById('mobile-toc-open');
+  const mobileCloseBtn = document.getElementById('mobile-toc-close');
+  const mobileDrawer = document.getElementById('mobile-toc-drawer');
+  const mobileBackdrop = document.getElementById('mobile-toc-backdrop');
+  const backTopBtn = document.getElementById('mobile-back-top');
+
   if (!tocList || !noteContent) return;
+
+  // 移动端回顶按钮随滚动显隐
+  if (backTopBtn) {
+    const syncBackTop = () => {
+      backTopBtn.hidden = (window.scrollY || document.documentElement.scrollTop) < 360;
+    };
+    window.addEventListener('scroll', syncBackTop, { passive: true });
+    syncBackTop();
+    backTopBtn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+
+  function closeMobileDrawer() {
+    if (!mobileDrawer || !mobileBackdrop) return;
+    mobileDrawer.classList.remove('open');
+    mobileDrawer.setAttribute('aria-hidden', 'true');
+    mobileBackdrop.hidden = true;
+    document.body.classList.remove('drawer-open');
+    if (mobileOpenBtn) mobileOpenBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function openMobileDrawer() {
+    if (!mobileDrawer || !mobileBackdrop) return;
+    closeMobileNav();
+    closePaletteMenu();
+    mobileBackdrop.hidden = false;
+    mobileDrawer.classList.add('open');
+    mobileDrawer.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('drawer-open');
+    if (mobileOpenBtn) mobileOpenBtn.setAttribute('aria-expanded', 'true');
+
+    // 将当前高亮章节滚动到抽屉可视区域
+    const activeLink = mobileDrawer.querySelector('.toc-link.active');
+    if (activeLink && activeLink.scrollIntoView) {
+      activeLink.scrollIntoView({ block: 'center', behavior: 'instant' });
+    }
+  }
+
+  if (mobileOpenBtn) mobileOpenBtn.addEventListener('click', openMobileDrawer);
+  if (mobileCloseBtn) mobileCloseBtn.addEventListener('click', closeMobileDrawer);
+  if (mobileBackdrop) mobileBackdrop.addEventListener('click', closeMobileDrawer);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMobileDrawer();
+  });
 
   const headings = noteContent.querySelectorAll('h1, h2, h3');
   if (headings.length === 0) {
     const sidebar = document.querySelector('.toc-sidebar');
     if (sidebar) sidebar.style.display = 'none';
+    if (mobileOpenBtn) mobileOpenBtn.hidden = true;
+    if (mobileFab && (!backTopBtn || backTopBtn.hidden)) {
+      // 无目录时仍保留回顶功能
+    }
     return;
   }
 
-  const tocItems = [];
-  let currentH2Li = null;
+  const tocGroups = [];
 
-  headings.forEach((heading, index) => {
-    if (!heading.id) {
-      heading.id = 'toc-heading-' + index;
-    }
-
-    const tagName = heading.tagName.toLowerCase();
-    const text = heading.textContent.trim();
-    const id = heading.id;
-
-    const li = document.createElement('li');
-    li.className = 'toc-item';
-
-    const a = document.createElement('a');
-    a.href = '#' + id;
-    a.className = 'toc-link toc-link-' + tagName;
-    a.textContent = text;
-    a.dataset.target = id;
-    if (tagName === 'h3') {
-      a.title = text;
-    }
-
-    a.addEventListener('click', function (e) {
-      e.preventDefault();
-      const target = document.getElementById(id);
-      if (target) {
-        const offsetPosition = target.getBoundingClientRect().top + window.pageYOffset - 80;
-        window.scrollTo({ top: offsetPosition, behavior: 'smooth' });
-        history.pushState(null, null, '#' + id);
+  function buildTocInto(targetUl, closeOnClick) {
+    let currentH2Li = null;
+    headings.forEach((heading, index) => {
+      if (!heading.id) {
+        heading.id = 'toc-heading-' + index;
       }
+
+      const tagName = heading.tagName.toLowerCase();
+      const text = heading.textContent.trim();
+      const id = heading.id;
+
+      const li = document.createElement('li');
+      li.className = 'toc-item';
+
+      const a = document.createElement('a');
+      a.href = '#' + id;
+      a.className = 'toc-link toc-link-' + tagName;
+      a.textContent = text;
+      a.dataset.target = id;
+      if (tagName === 'h3') {
+        a.title = text;
+      }
+
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        if (closeOnClick) closeMobileDrawer();
+        const target = document.getElementById(id);
+        if (target) {
+          const offsetPosition = target.getBoundingClientRect().top + window.pageYOffset - 76;
+          window.scrollTo({ top: offsetPosition, behavior: 'smooth' });
+          history.pushState(null, null, '#' + id);
+        }
+      });
+
+      if (tagName === 'h3' && currentH2Li) {
+        li.classList.add('toc-item-sub');
+        let subList = currentH2Li.querySelector('.toc-sublist');
+        if (!subList) {
+          subList = document.createElement('ul');
+          subList.className = 'toc-sublist';
+          currentH2Li.appendChild(subList);
+        }
+        li.appendChild(a);
+        subList.appendChild(li);
+      } else {
+        li.appendChild(a);
+        targetUl.appendChild(li);
+        if (tagName === 'h2') {
+          currentH2Li = li;
+        }
+      }
+
+      if (!tocGroups[index]) {
+        tocGroups[index] = { heading: heading, links: [] };
+      }
+      tocGroups[index].links.push(a);
     });
+  }
 
-    if (tagName === 'h3' && currentH2Li) {
-      li.classList.add('toc-item-sub');
-      let subList = currentH2Li.querySelector('.toc-sublist');
-      if (!subList) {
-        subList = document.createElement('ul');
-        subList.className = 'toc-sublist';
-        currentH2Li.appendChild(subList);
-      }
-      li.appendChild(a);
-      subList.appendChild(li);
-      tocItems.push({ link: a, heading: heading });
-    } else {
-      li.appendChild(a);
-      tocList.appendChild(li);
-      tocItems.push({ link: a, heading: heading });
-      if (tagName === 'h2') {
-        currentH2Li = li;
-      }
-    }
-  });
+  buildTocInto(tocList, false);
+  if (mobileTocList) buildTocInto(mobileTocList, true);
+
+  function setActiveHeading(targetHeading) {
+    tocGroups.forEach(group => {
+      const isMatch = group.heading === targetHeading;
+      group.links.forEach(link => link.classList.toggle('active', isMatch));
+    });
+  }
 
   const observer = new IntersectionObserver(
     (entries) => {
       entries.forEach(entry => {
         if (entry.isIntersecting) {
-          tocItems.forEach(item => item.link.classList.remove('active'));
-          const activeItem = tocItems.find(item => item.heading === entry.target);
-          if (activeItem) activeItem.link.classList.add('active');
+          setActiveHeading(entry.target);
         }
       });
     },
@@ -299,8 +409,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (window.location.hash) {
     const hash = window.location.hash.slice(1);
-    const activeItem = tocItems.find(item => item.heading.id === hash);
-    if (activeItem) activeItem.link.classList.add('active');
+    const activeGroup = tocGroups.find(group => group.heading.id === hash);
+    if (activeGroup) setActiveHeading(activeGroup.heading);
   }
 })();
 
