@@ -11,7 +11,7 @@ function toggleTheme() {
   localStorage.setItem('theme', newTheme);
 }
 
-// 色调主题切换器（科技风 / 莫兰迪 / 暖书房，跨页面持久化）
+// 色调主题切换器（科技风 / 莫兰迪 / 暖书房 / 森氧林 / 暮玫松，跨页面持久化）
 document.addEventListener('DOMContentLoaded', () => {
   const picker = document.getElementById('palette-picker');
   const trigger = document.getElementById('palette-trigger');
@@ -21,7 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const options = Array.from(menu.querySelectorAll('.palette-option'));
 
   function applyPalette(palette) {
-    const valid = ['tech', 'morandi', 'amber'].includes(palette) ? palette : 'tech';
+    const valid = ['tech', 'morandi', 'amber', 'forest', 'rose'].includes(palette) ? palette : 'tech';
     document.documentElement.setAttribute('data-palette', valid);
     localStorage.setItem('palette', valid);
 

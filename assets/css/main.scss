@@ -5,7 +5,7 @@
 
 // ============================================
 // 1. 设计令牌（多色调主题 × 深浅双模式）
-//    支持：tech（科技风·默认）/ morandi（莫兰迪）/ amber（暖书房）
+//    支持：tech（科技风·默认）/ morandi（莫兰迪）/ amber（暖书房）/ forest（森氧林）/ rose（暮玫松）
 // ============================================
 
 :root,
@@ -360,6 +360,224 @@
   --grid-dot: rgba(41, 33, 24, 0.055);
   --hero-glow: radial-gradient(ellipse 72% 58% at 50% -12%, rgba(180, 83, 9, 0.09), transparent 72%);
   --progress-gradient: linear-gradient(90deg, #b45309, #9a3412);
+}
+
+// ============================================
+// 1d. 色调方案 4：森氧林（Everforest 灵感 · 自然护眼松烟绿）
+// ============================================
+
+[data-palette="forest"][data-theme="dark"],
+[data-palette="forest"]:not([data-theme="light"]) {
+  --color-bg: #0d1412;
+  --color-bg-alt: #111a17;
+  --color-surface: #15211d;
+  --color-surface-hover: #1c2b26;
+  --color-header-bg: rgba(13, 20, 18, 0.85);
+  --color-footer-bg: #090f0d;
+
+  --color-border: rgba(220, 236, 228, 0.09);
+  --color-border-hover: rgba(220, 236, 228, 0.19);
+  --surface-highlight: inset 0 1px 0 rgba(232, 248, 240, 0.055);
+
+  --color-text: #e3ebe6;
+  --color-text-secondary: #b5c4bc;
+  --color-text-muted: #7e9489;
+
+  --color-primary: #6ec49c;
+  --color-primary-hover: #92d8b7;
+  --color-primary-bg: rgba(110, 196, 156, 0.12);
+  --color-primary-border: rgba(110, 196, 156, 0.30);
+  --color-primary-solid: #4fa880;
+  --color-primary-solid-hover: #65be96;
+  --color-primary-solid-text: #061810;
+  --color-primary-glow: rgba(110, 196, 156, 0.48);
+
+  --color-video: #c9b27c;
+  --color-video-bg: rgba(201, 178, 124, 0.12);
+  --color-video-border: rgba(201, 178, 124, 0.30);
+  --color-video-solid: #a7905c;
+  --color-video-solid-hover: #bca570;
+  --color-video-solid-text: #ffffff;
+  --color-platform-bili: #e28da1;
+  --color-platform-bili-bg: rgba(226, 141, 161, 0.12);
+  --color-platform-bili-border: rgba(226, 141, 161, 0.30);
+
+  --color-qa: #e2b86b;
+  --color-qa-bg: rgba(226, 184, 107, 0.11);
+  --color-qa-border: rgba(226, 184, 107, 0.30);
+  --color-answer: #5cc9b0;
+  --color-answer-bg: rgba(92, 201, 176, 0.11);
+  --color-answer-border: rgba(92, 201, 176, 0.30);
+
+  --color-code-bg: #0c1210;
+  --color-code-header: #121b18;
+  --color-code-inline-bg: rgba(110, 196, 156, 0.12);
+  --color-code-inline: #8fd4b3;
+
+  --grid-dot: rgba(227, 235, 230, 0.042);
+  --hero-glow: radial-gradient(ellipse 72% 58% at 50% -12%, rgba(110, 196, 156, 0.13), transparent 72%);
+  --progress-gradient: linear-gradient(90deg, #6ec49c, #52b2bf);
+}
+
+[data-palette="forest"][data-theme="light"] {
+  --color-bg: #f4f7f4;
+  --color-bg-alt: #ebf1ec;
+  --color-surface: #fafcfa;
+  --color-surface-hover: #eef4ef;
+  --color-header-bg: rgba(244, 247, 244, 0.88);
+  --color-footer-bg: #ebf1ec;
+
+  --color-border: rgba(27, 42, 36, 0.10);
+  --color-border-hover: rgba(27, 42, 36, 0.22);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --color-text: #1b2a24;
+  --color-text-secondary: #3b4f47;
+  --color-text-muted: #647a70;
+
+  --color-primary: #277a58;
+  --color-primary-hover: #1d6145;
+  --color-primary-bg: rgba(39, 122, 88, 0.09);
+  --color-primary-border: rgba(39, 122, 88, 0.25);
+  --color-primary-solid: #277a58;
+  --color-primary-solid-hover: #1d6145;
+  --color-primary-solid-text: #ffffff;
+  --color-primary-glow: rgba(39, 122, 88, 0.35);
+
+  --color-video: #8a6d32;
+  --color-video-bg: rgba(138, 109, 50, 0.09);
+  --color-video-border: rgba(138, 109, 50, 0.25);
+  --color-video-solid: #8a6d32;
+  --color-video-solid-hover: #705726;
+  --color-video-solid-text: #ffffff;
+  --color-platform-bili: #be3b67;
+  --color-platform-bili-bg: rgba(190, 59, 103, 0.09);
+  --color-platform-bili-border: rgba(190, 59, 103, 0.25);
+
+  --color-qa: #9c6f19;
+  --color-qa-bg: rgba(156, 111, 25, 0.09);
+  --color-qa-border: rgba(156, 111, 25, 0.25);
+  --color-answer: #1e7a6d;
+  --color-answer-bg: rgba(30, 122, 109, 0.09);
+  --color-answer-border: rgba(30, 122, 109, 0.25);
+
+  --color-code-bg: #18231f;
+  --color-code-header: #202f2a;
+  --color-code-inline-bg: rgba(39, 122, 88, 0.09);
+  --color-code-inline: #1d6145;
+
+  --grid-dot: rgba(27, 42, 36, 0.055);
+  --hero-glow: radial-gradient(ellipse 72% 58% at 50% -12%, rgba(39, 122, 88, 0.09), transparent 72%);
+  --progress-gradient: linear-gradient(90deg, #277a58, #2b7a8c);
+}
+
+// ============================================
+// 1e. 色调方案 5：暮玫松（Rosé Pine 灵感 · 暮紫玫瑰美学）
+// ============================================
+
+[data-palette="rose"][data-theme="dark"],
+[data-palette="rose"]:not([data-theme="light"]) {
+  --color-bg: #14121d;
+  --color-bg-alt: #191625;
+  --color-surface: #1f1c2e;
+  --color-surface-hover: #28243a;
+  --color-header-bg: rgba(20, 18, 29, 0.85);
+  --color-footer-bg: #0f0d16;
+
+  --color-border: rgba(230, 227, 242, 0.095);
+  --color-border-hover: rgba(230, 227, 242, 0.20);
+  --surface-highlight: inset 0 1px 0 rgba(242, 236, 255, 0.055);
+
+  --color-text: #e6e3f2;
+  --color-text-secondary: #beb8d6;
+  --color-text-muted: #8d86a8;
+
+  --color-primary: #e287a4;
+  --color-primary-hover: #f0a7be;
+  --color-primary-bg: rgba(226, 135, 164, 0.13);
+  --color-primary-border: rgba(226, 135, 164, 0.30);
+  --color-primary-solid: #d46e8f;
+  --color-primary-solid-hover: #e287a4;
+  --color-primary-solid-text: #190b12;
+  --color-primary-glow: rgba(226, 135, 164, 0.48);
+
+  --color-video: #c4a7e7;
+  --color-video-bg: rgba(196, 167, 231, 0.13);
+  --color-video-border: rgba(196, 167, 231, 0.30);
+  --color-video-solid: #9d7dc7;
+  --color-video-solid-hover: #b294db;
+  --color-video-solid-text: #ffffff;
+  --color-platform-bili: #eb6f92;
+  --color-platform-bili-bg: rgba(235, 111, 146, 0.13);
+  --color-platform-bili-border: rgba(235, 111, 146, 0.30);
+
+  --color-qa: #f0be7a;
+  --color-qa-bg: rgba(240, 190, 122, 0.12);
+  --color-qa-border: rgba(240, 190, 122, 0.30);
+  --color-answer: #8fc7cf;
+  --color-answer-bg: rgba(143, 199, 207, 0.12);
+  --color-answer-border: rgba(143, 199, 207, 0.30);
+
+  --color-code-bg: #110f1a;
+  --color-code-header: #181524;
+  --color-code-inline-bg: rgba(226, 135, 164, 0.12);
+  --color-code-inline: #f0a7be;
+
+  --grid-dot: rgba(230, 227, 242, 0.042);
+  --hero-glow: radial-gradient(ellipse 72% 58% at 50% -12%, rgba(226, 135, 164, 0.13), transparent 72%);
+  --progress-gradient: linear-gradient(90deg, #e287a4, #c4a7e7);
+}
+
+[data-palette="rose"][data-theme="light"] {
+  --color-bg: #faf5f2;
+  --color-bg-alt: #f2eae5;
+  --color-surface: #fffcfa;
+  --color-surface-hover: #f5ece7;
+  --color-header-bg: rgba(250, 245, 242, 0.88);
+  --color-footer-bg: #f2eae5;
+
+  --color-border: rgba(49, 43, 66, 0.10);
+  --color-border-hover: rgba(49, 43, 66, 0.22);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --color-text: #312b42;
+  --color-text-secondary: #544d6b;
+  --color-text-muted: #7c7591;
+
+  --color-primary: #b45272;
+  --color-primary-hover: #963f5b;
+  --color-primary-bg: rgba(180, 82, 114, 0.09);
+  --color-primary-border: rgba(180, 82, 114, 0.26);
+  --color-primary-solid: #b45272;
+  --color-primary-solid-hover: #963f5b;
+  --color-primary-solid-text: #ffffff;
+  --color-primary-glow: rgba(180, 82, 114, 0.35);
+
+  --color-video: #7e5ca8;
+  --color-video-bg: rgba(126, 92, 168, 0.09);
+  --color-video-border: rgba(126, 92, 168, 0.26);
+  --color-video-solid: #7e5ca8;
+  --color-video-solid-hover: #67478f;
+  --color-video-solid-text: #ffffff;
+  --color-platform-bili: #c44569;
+  --color-platform-bili-bg: rgba(196, 69, 105, 0.09);
+  --color-platform-bili-border: rgba(196, 69, 105, 0.26);
+
+  --color-qa: #b8732a;
+  --color-qa-bg: rgba(184, 115, 42, 0.09);
+  --color-qa-border: rgba(184, 115, 42, 0.26);
+  --color-answer: #2e7482;
+  --color-answer-bg: rgba(46, 116, 130, 0.09);
+  --color-answer-border: rgba(46, 116, 130, 0.26);
+
+  --color-code-bg: #1e1b2c;
+  --color-code-header: #272338;
+  --color-code-inline-bg: rgba(180, 82, 114, 0.09);
+  --color-code-inline: #963f5b;
+
+  --grid-dot: rgba(49, 43, 66, 0.055);
+  --hero-glow: radial-gradient(ellipse 72% 58% at 50% -12%, rgba(180, 82, 114, 0.09), transparent 72%);
+  --progress-gradient: linear-gradient(90deg, #b45272, #7e5ca8);
 }
 
 // ============================================
@@ -905,6 +1123,14 @@ a {
 
 .swatch-amber {
   background: linear-gradient(135deg, #e5a04b 0%, #d4846a 55%, #1b1713 55%);
+}
+
+.swatch-forest {
+  background: linear-gradient(135deg, #6ec49c 0%, #52b2bf 55%, #15211d 55%);
+}
+
+.swatch-rose {
+  background: linear-gradient(135deg, #e287a4 0%, #c4a7e7 55%, #1f1c2e 55%);
 }
 
 .palette-option-text {
