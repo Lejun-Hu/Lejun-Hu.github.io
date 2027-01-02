@@ -29,23 +29,29 @@ description: Egan 的个人主页与 AI Infra 技术博客：聚焦大模型集�
           </div>
           <h1 class="hero-name">{{ site.author.name }}</h1>
           <p class="hero-role">
-            Software Engineer focused on collective communication for custom AI accelerators — bridging the gap between distributed AI software stacks and underlying hardware architectures.
+            Software Engineer with 1.5+ years of industry experience in collective communication for custom AI accelerators.
           </p>
         </div>
       </div>
 
-      <p class="hero-bio">
-        通信工程 → 计算机与嵌入式工程 → AI Infra。长期关注集合通信以及全栈 AI 算力芯片软硬件架构，希望让算力在各类创新 AI 硬件上得到更充分的释放。这里持续记录我的源码精读笔记、技术视频与工程思考，欢迎交流与探讨合作。
-      </p>
-
-      <div class="hero-focus-list" aria-label="核心技术方向">
-        <span class="focus-pill">MoE Device-side Comm Kernel</span>
-        <span class="focus-pill">RDMA / Verbs / SHARP</span>
-        <span class="focus-pill">Scale-up &amp; Scale-out Interconnect</span>
-        <span class="focus-pill">NCCL / DeepEP</span>
-        <span class="focus-pill">GPGPU &amp; DSA Architecture</span>
-        <span class="focus-pill">vLLM &amp; SGLang</span>
+      <!-- 英文技术方向与个人简介（完整保留原有英文介绍，结构化排版） -->
+      <div class="hero-en-box">
+        <p class="hero-en-lead">Currently expanding expertise across the full AI infra stack:</p>
+        <ul class="hero-en-list">
+          <li>Device-side MoE communication kernel function on ASIC</li>
+          <li>RDMA/verbs, in-network compute (SHARP), and scale-up/scale-out interconnect (NVLink, UALink, InfiniBand)</li>
+          <li>NCCL-level transport and collective communication</li>
+          <li>Accelerator architecture (GPGPU &amp; DSA)</li>
+          <li>LLM training and inference frameworks (vLLM &amp; SGLang)</li>
+        </ul>
+        <p class="hero-en-closing">
+          Passionate about bridging the gap between software stack and AI hardware accelerator.
+        </p>
       </div>
+
+      <p class="hero-bio">
+        通信工程 → 计算机与嵌入式工程 → AI Infra。长期关注集合通信以及全栈 AI 算力芯片软硬件架构，希望让算力在各类创新 AI 硬件上得到更充分的释放。这里持续记录我的源码精读笔记、技术视频与工程思考，希望能展示经历与思考的同时，找到潜在的合作伙伴。
+      </p>
 
       <div class="hero-actions-row">
         <a href="{{ '/notes/' | relative_url }}" class="btn btn-primary">

@@ -6,7 +6,22 @@
 title: "Egan"
 
 # 站点元描述（用于 SEO 与分享卡片，纯文本不含 HTML 标签）
-description: "AI Infra 工程师的个人主页与技术笔记：聚焦大模型集合通信（NCCL / DeepEP）、RDMA 与在网计算、GPU 互联架构及推理框架。"
+description: "Software Engineer with 1.5+ years of industry experience in collective communication for custom AI accelerators. Passionate about bridging the gap between software stack and AI hardware accelerator."
+
+# 原英文个人介绍备份（已移至 index.md Hero 区块结构化展示，保留原文供参考）
+# Software Engineer with 1.5+ year of industry experience in collective communication for custom AI accelerators.
+# Currently expanding expertise across the full AI infra stack:
+# • Device-side MoE communication kernal function on ASIC
+# • RDMA/verbs, in-network compute (SHARP), and scale-up/scale-out interconnect (NVLink, UALink, InfiniBand)
+# • NCCL-level transport and collective communication
+# • Accelerator architecture (GPGPU & DSA)
+# • LLM training and inference framwork(VLLM &SGLang)
+# Passionate about bridging the gap between software stack and AI hardware accelerator.
+#
+# 旧版本个人描述备份：
+# • Hardware drivers & low-level protocol interaction
+# • Collective communication primitives
+# • LLM training & inference optimization
 
 # 邮箱
 email: 443462147@qq.com
